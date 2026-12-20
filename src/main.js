@@ -6,6 +6,7 @@ import {
 import { TileLayer } from './tiles.js';
 import { simulateElevation, heightAt, simCellAt, ELEVATION_DEFAULTS } from './elevation.js';
 import { simulateTemperature, temperatureAt, simulateWind, windAt, windFrom } from './climate.js';
+import { simulateCurrents, currentAt } from './ocean.js';
 import { hashString, mulberry32 } from './noise.js';
 import { renderHeightmap } from './render.js';
 import { MapView } from './view.js';
@@ -266,6 +267,7 @@ function regenerateWorld() {
     globalTemp: params.globalTemp, tempSpread: params.tempSpread, axialTilt: params.axialTilt, spin: params.spin,
   });
   simulateWind(world);
+  simulateCurrents(world);
   world.view = params.worldView;
   map = null;
   mapParams = { ...params };
@@ -282,7 +284,7 @@ function paintWorld(keepView) {
   document.querySelector('.legend').hidden = world.view !== 'plates';
   view.wrapX = true;
   // Motion arrows at each plate's centre, drawn in screen space so they stay crisp.
-  view.overlay = world.view.startsWith('wind') ? windArrows : world.view !== 'plates' ? null : (ctx, ox, oy, s) => {
+  view.overlay = world.view.startsWith('wind') ? windArrows : world.view === 'currents' ? currentArrows : world.view !== 'plates' ? null : (ctx, ox, oy, s) => {
     ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
     ctx.fillStyle = 'rgba(255,255,255,0.9)';
@@ -310,38 +312,56 @@ function paintWorld(keepView) {
   view.setTiles({ layer: tileLayer, spec: { TILE, TILE_UNITS0, maxZ: MAX_LEVEL } }, NX, NY, keepView);
 }
 
-// Wind arrows on a grid fixed to the map (so they do not swim while panning), spaced about
-// 44 px apart at any zoom; length grows with speed.
-function windArrows(ctx, ox, oy, s) {
+// Flow arrows on a grid fixed to the map (so they do not swim while panning), spaced about
+// 44 px apart at any zoom; length grows with speed up to `full`. `sample(x, y)` returns
+// { x, y, speed } or null to skip; `colour(sample)` picks one of a few stroke colours.
+function flowArrows(ctx, ox, oy, s, sample, full, colour) {
   const dpr = window.devicePixelRatio || 1;
   const W = ctx.canvas.width / dpr, Hh = ctx.canvas.height / dpr;
   const step = Math.pow(2, Math.round(Math.log2(44 / s)));
   const gap = step * s;
   const x0 = Math.max(0, Math.floor(-ox / s / step)), x1 = Math.min(NX / step, Math.ceil((W - ox) / s / step));
   const y0 = Math.max(0, Math.floor(-oy / s / step)), y1 = Math.min(NY / step, Math.ceil((Hh - oy) / s / step));
-  ctx.lineCap = 'round';
-  for (const pass of [0, 1]) {
-    ctx.strokeStyle = pass ? 'rgba(255,255,255,0.95)' : 'rgba(0,0,0,0.45)';
-    ctx.lineWidth = pass ? 1.6 : 3.6;
-    ctx.beginPath();
-    for (let gy = y0; gy < y1; gy++) {
-      for (let gx = x0; gx < x1; gx++) {
-        const x = (gx + 0.5) * step, y = (gy + 0.5) * step;
-        const w = windAt(world, x, y, world.view);
-        if (w.speed < 0.3) continue;
-        const len = gap * 0.75 * Math.min(1, w.speed / 8);
-        const dx = (w.x / w.speed) * len, dy = (w.y / w.speed) * len;
-        const cx = ox + x * s, cy = oy + y * s;
-        const sx = cx - dx / 2, sy = cy - dy / 2, ex = cx + dx / 2, ey = cy + dy / 2;
-        const a = Math.atan2(dy, dx), hl = Math.min(6, len * 0.4);
-        ctx.moveTo(sx, sy); ctx.lineTo(ex, ey);
-        ctx.moveTo(ex - hl * Math.cos(a - 0.5), ey - hl * Math.sin(a - 0.5));
-        ctx.lineTo(ex, ey);
-        ctx.lineTo(ex - hl * Math.cos(a + 0.5), ey - hl * Math.sin(a + 0.5));
-      }
+  const paths = new Map(); // colour -> Path2D
+  for (let gy = y0; gy < y1; gy++) {
+    for (let gx = x0; gx < x1; gx++) {
+      const x = (gx + 0.5) * step, y = (gy + 0.5) * step;
+      const w = sample(x, y);
+      if (!w || w.speed < full * 0.04) continue;
+      const c = colour(w);
+      if (!paths.has(c)) paths.set(c, new Path2D());
+      const p = paths.get(c);
+      const len = gap * 0.75 * Math.min(1, w.speed / full);
+      const dx = (w.x / w.speed) * len, dy = (w.y / w.speed) * len;
+      const cx = ox + x * s, cy = oy + y * s;
+      const sx = cx - dx / 2, sy = cy - dy / 2, ex = cx + dx / 2, ey = cy + dy / 2;
+      const a = Math.atan2(dy, dx), hl = Math.min(6, len * 0.4);
+      p.moveTo(sx, sy); p.lineTo(ex, ey);
+      p.moveTo(ex - hl * Math.cos(a - 0.5), ey - hl * Math.sin(a - 0.5));
+      p.lineTo(ex, ey);
+      p.lineTo(ex - hl * Math.cos(a + 0.5), ey - hl * Math.sin(a + 0.5));
     }
-    ctx.stroke();
   }
+  ctx.lineCap = 'round';
+  for (const [c, p] of paths) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 3.6;
+    ctx.stroke(p);
+    ctx.strokeStyle = c;
+    ctx.lineWidth = 1.6;
+    ctx.stroke(p);
+  }
+}
+
+function windArrows(ctx, ox, oy, s) {
+  flowArrows(ctx, ox, oy, s, (x, y) => windAt(world, x, y, world.view), 8, () => 'rgba(255,255,255,0.95)');
+}
+
+// Ocean currents, red where they carry warm water poleward, blue where cold water flows
+// toward the equator.
+function currentArrows(ctx, ox, oy, s) {
+  flowArrows(ctx, ox, oy, s, (x, y) => (world.sim.height[simCellAt(world, x, y)] < 0 ? currentAt(world, x, y) : null), 0.6,
+    (c) => (c.heat > 1 ? 'rgb(255,130,100)' : c.heat < -1 ? 'rgb(120,200,255)' : 'rgba(255,255,255,0.95)'));
 }
 
 // Cell level currently shown, matching the view's tile choice.
@@ -364,7 +384,12 @@ function showInfo() {
     const crust = world.sim.crust[simCellAt(world, marker.x, marker.y)] ? 'continental' : 'oceanic';
     const t = temperatureAt(world, marker.x, marker.y, L, h);
     const c = (v) => `${Math.round(v)}°`;
-    if (world.view.startsWith('wind')) {
+    if (world.view === 'currents') {
+      const cu = currentAt(world, marker.x, marker.y);
+      const heat = Math.abs(cu.heat) < 0.5 ? '' : ` · ${cu.heat > 0 ? 'warm' : 'cold'}, ${cu.heat > 0 ? '+' : ''}${Math.round(cu.heat)}°`;
+      $('info').textContent = h >= 0 ? `${where} · land${heat ? `${heat} from the sea` : ''}`
+        : `${where} · current ${cu.speed.toFixed(2)} m/s toward ${toward(cu)}${heat}`;
+    } else if (world.view.startsWith('wind')) {
       const w = windAt(world, marker.x, marker.y, world.view);
       $('info').textContent = w.speed < 0.3 ? `${where} · calm`
         : `${where} · wind from ${windFrom(w)}, ${w.speed.toFixed(1)} m/s`;
@@ -384,6 +409,12 @@ function showInfo() {
   const y = Math.floor(map[marker.y * n + marker.x]);
   const water = y < mapParams.seaLevel ? ` · water ${mapParams.seaLevel - y} deep` : '';
   $('info').textContent = `X ${marker.x}  Z ${marker.y}  ·  Y ${y}${water}`;
+}
+
+// Compass name of where a flow is heading (currents are named by where they go).
+function toward(f) {
+  const a = Math.atan2(f.x, -f.y);
+  return ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((a * 180 / Math.PI + 360) / 45) % 8];
 }
 
 // Greyscale PNG, pixel value = surface Y (clamped to 0..255), one pixel per block.

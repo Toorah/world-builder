@@ -78,6 +78,19 @@ mean, on the simulation level.
 **Axial tilt** sets the size of the seasonal swing (0° = no seasons, Earth 23.5°).
 Shown as arrows over muted relief; tap for direction (where it comes from) and speed.
 
+### Ocean currents (`src/ocean.js`)
+
+Yearly mean surface currents from a Stommel model: the curl of the yearly wind spins the ocean
+into gyres, friction slows them, and beta (the Coriolis effect changing with latitude) pushes
+each gyre against the western shore of its basin, where the narrow fast currents run. Solved as
+a stream function that is zero on every coast (over-relaxed Gauss-Seidel, 400 sweeps, ω 1.6;
+1.9 diverges). Westward spin flips beta, so the strong currents hug eastern shores instead.
+Speeds are scaled so the fastest is 1.5 m/s.
+
+Heat: poleward flow is warmer than the water around it, equatorward flow colder (speed × the
+temperature gradient with latitude). The anomaly is spread over nearby sea, fades inland over
+roughly one simulation cell, and is added to the temperature. Arrows: red warm, blue cold.
+
 ## Terrain pipeline (`src/terrain.js`)
 
 One cell = one block; the output is surface Y per block.

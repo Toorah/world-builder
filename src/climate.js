@@ -87,7 +87,8 @@ const out = { mean: 0, warm: 0, cold: 0 };
 export function temperatureAt(world, x, y, L, h = heightAt(world, x, y, L)) {
   const sim = world.sim;
   const lat = latitude(Math.min(NY, Math.max(0, y)));
-  const mean = meanTemp(sim, lat, h);
+  // Warm and cold ocean currents shift the sea surface and the coast near it.
+  const mean = meanTemp(sim, lat, h) + (sim.currentHeat ? simFieldAt(sim, sim.currentHeat, x, y) : 0);
   const sw = simFieldAt(sim, sim.swing, x, y);
   out.mean = mean;
   out.warm = mean + sw / 2;

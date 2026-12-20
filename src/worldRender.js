@@ -32,7 +32,7 @@ export function renderTile(world, z, tx, ty) {
   const span = TILE_UNITS0 / (1 << z);
   const L = Math.min(z, MAX_LEVEL);
   // Views drawn from elevation cells: relief, or a climate field with the relief shading on top.
-  const field = { temp: 'mean', tempWarm: 'warm', tempCold: 'cold', wind: 'wind', windN: 'wind', windS: 'wind' }[world.view];
+  const field = { temp: 'mean', tempWarm: 'warm', tempCold: 'cold', wind: 'wind', windN: 'wind', windS: 'wind', currents: 'wind' }[world.view];
   const elevation = world.view === 'elevation' || !!field;
   const plate = new Uint16Array(n * n);
   const cell = new Float64Array(n * n);
