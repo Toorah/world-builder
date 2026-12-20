@@ -14,6 +14,8 @@ export class MapView {
     this.tx = 0;
     this.ty = 0;
     this.marker = null;
+    this.wrapX = false; // draw the image repeated left-right (world map)
+    this.overlay = null; // optional (ctx, sx, sy, scale) painter called for each copy
     this.pointers = new Map();
     this.gesture = null;
 
@@ -114,7 +116,8 @@ export class MapView {
     const g = this.gesture;
     if (!cancelled && g && !g.moved && this.pointers.size === 0 && performance.now() - g.t < 400) {
       const [wx, wy] = this.toWorld(...this.local(e));
-      if (wx >= 0 && wy >= 0 && wx < this.w && wy < this.h && this.onTap) this.onTap(Math.floor(wx), Math.floor(wy));
+      const tx = this.wrapX ? ((wx % this.w) + this.w) % this.w : wx;
+      if (tx >= 0 && wy >= 0 && tx < this.w && wy < this.h && this.onTap) this.onTap(Math.floor(tx), Math.floor(wy));
     }
     if (this.pointers.size === 0) this.gesture = null;
   }
@@ -148,22 +151,34 @@ export class MapView {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     // Past ~2 screen pixels per block, show blocks as hard squares.
     ctx.imageSmoothingEnabled = this.scale * dpr < 2;
-    ctx.drawImage(this.image, this.tx, this.ty, this.w * this.scale, this.h * this.scale);
+    // Copies to draw: just one, or as many as cover the screen when wrapping.
+    const r = this.canvas.getBoundingClientRect();
+    const sw = this.w * this.scale;
+    let k0 = 0, k1 = 0;
+    if (this.wrapX) {
+      k0 = Math.floor(-this.tx / sw);
+      k1 = Math.floor((r.width - this.tx) / sw);
+    }
+    for (let k = k0; k <= k1; k++) {
+      const ox = this.tx + k * sw;
+      ctx.drawImage(this.image, ox, this.ty, sw, this.h * this.scale);
+      if (this.overlay) this.overlay(ctx, ox, this.ty, this.scale);
+    }
 
-    if (this.scale * dpr >= 8) this.paintGrid(ctx);
+    if (!this.wrapX && this.scale * dpr >= 8) this.paintGrid(ctx);
 
-    if (this.marker) {
-      const sx = this.tx + (this.marker.x + 0.5) * this.scale;
+    for (let k = k0; k <= k1 && this.marker; k++) {
+      const sx = this.tx + k * sw + (this.marker.x + 0.5) * this.scale;
       const sy = this.ty + (this.marker.y + 0.5) * this.scale;
-      const r = Math.max(6, this.scale * 0.6);
+      const rad = Math.max(6, this.scale * 0.6);
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#fff';
       ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.arc(sx, sy, rad, 0, Math.PI * 2);
       ctx.stroke();
       ctx.strokeStyle = '#000';
       ctx.beginPath();
-      ctx.arc(sx, sy, r + 2, 0, Math.PI * 2);
+      ctx.arc(sx, sy, rad + 2, 0, Math.PI * 2);
       ctx.stroke();
     }
   }

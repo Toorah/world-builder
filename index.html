@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0d1b2a">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>World Planner</title>
-  <meta name="claude:search" content="A terrain heightmap generator for planning Minecraft worlds on a phone or tablet. Generate eroded islands, coasts and mountain ranges from a seed and sliders, then pinch, zoom and pan the shaded relief map down to single blocks and tap to read the height.">
+  <meta name="claude:search" content="A world and terrain planner for Minecraft worlds on a phone or tablet. Generate a wrapping world map of tectonic plates, or an eroded block heightmap of a region, from a seed and sliders; pinch, zoom and pan the map and tap to inspect it.">
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="panel-open">
@@ -25,6 +25,13 @@
   <aside id="panel">
     <button id="toggle" aria-label="Toggle settings">Terrain</button>
     <div class="content">
+      <div class="row">
+        <span>Map</span>
+        <select id="kind">
+          <option value="world">World plates</option>
+          <option value="region">Region terrain</option>
+        </select>
+      </div>
       <div class="row seed">
         <span>Seed</span>
         <input id="seed" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -33,17 +40,18 @@
       <div class="row">
         <span>Map size</span>
         <select id="size">
-          <option value="512">512 × 512</option>
-          <option value="1024">1024 × 1024</option>
-          <option value="2048">2048 × 2048 (slow)</option>
+          <option value="512"></option>
+          <option value="1024"></option>
+          <option value="2048"></option>
         </select>
       </div>
       <div id="sliders"></div>
+      <p class="legend" data-kind="world"><i style="background:#e63c32"></i>converging <i style="background:#4696ff"></i>spreading <i style="background:#fad23c"></i>sliding past</p>
       <div class="buttons">
-        <button id="mode">Relief</button>
+        <button id="mode" data-kind="region">Relief</button>
         <button id="fit">Fit</button>
         <button id="reset">Defaults</button>
-        <button id="download">Heightmap PNG</button>
+        <button id="download" data-kind="region">Heightmap PNG</button>
       </div>
     </div>
   </aside>

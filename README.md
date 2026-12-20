@@ -13,6 +13,15 @@ python3 -m http.server 8000
 ```
 then open http://localhost:8000. (Module workers need http, not `file://`.)
 
+## World map (`src/plates.js`)
+
+The default map. A naive 2:1 rectangle, no projection; x wraps around, y does not.
+Tectonic plates are a weighted Voronoi diagram (plate seeds with random weights for size
+variation, wrapped x distance) over a position warped by horizontally tiling noise for
+irregular borders. Plates are continental or oceanic and have a random motion vector;
+borders are classed by relative motion as converging (red), spreading (blue) or sliding
+past (yellow). Tap a plate for its type and share of the map.
+
 ## Terrain pipeline (`src/terrain.js`)
 
 One cell = one block; the output is surface Y per block.

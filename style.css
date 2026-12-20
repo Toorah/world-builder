@@ -135,3 +135,8 @@ input[type=text], select, button {
   #panel .content { padding-top: 14px; }
   .panel-open #bar { right: 340px; }
 }
+
+[hidden] { display: none !important; }
+.legend { margin: 4px 0 0; opacity: 0.85; font-size: 14px; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin: 0 4px 0 8px; vertical-align: -1px; }
+.legend i:first-child { margin-left: 0; }

@@ -1,11 +1,19 @@
-import { DEFAULTS } from './terrain.js';
+import { DEFAULTS as TERRAIN_DEFAULTS } from './terrain.js';
+import { PLATE_DEFAULTS, renderPlates } from './plates.js';
 import { renderHeightmap } from './render.js';
 import { MapView } from './view.js';
 
+// kind: 'world' = whole-planet plate map (wraps left-right), 'region' = block heightmap.
+const DEFAULTS = { kind: 'world', ...TERRAIN_DEFAULTS, ...PLATE_DEFAULTS };
+
 const $ = (id) => document.getElementById(id);
 
-// Slider definitions: id, label, min, max, step, format.
+// Slider definitions: id, label, min, max, step, format, map kind.
 const SLIDERS = [
+  ['plates', 'Plates', 3, 40, 1, (v) => String(v), 'world'],
+  ['continental', 'Continental plates', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, 'world'],
+  ['sizeVariation', 'Size variation', 0, 1, 0.05, (v) => v.toFixed(2), 'world'],
+  ['plateRoughness', 'Border roughness', 0, 1.5, 0.05, (v) => v.toFixed(2), 'world'],
   ['water', 'Water', 0, 0.8, 0.01, (v) => `${Math.round(v * 100)}%`],
   ['mountains', 'Mountains', 0, 1.5, 0.05, (v) => v.toFixed(2)],
   ['scale', 'Landform size', 150, 2000, 10, (v) => `${v} blocks`],
@@ -23,6 +31,7 @@ const SLIDERS = [
 
 let params = readHash();
 let map = null;
+let world = null;
 let mapParams = null;
 let mode = 'relief';
 let worker = null;
@@ -69,9 +78,10 @@ function writeHash() {
 
 function buildControls() {
   const box = $('sliders');
-  for (const [id, label, min, max, step, fmt] of SLIDERS) {
+  for (const [id, label, min, max, step, fmt, kind = 'region'] of SLIDERS) {
     const row = document.createElement('label');
     row.className = 'row';
+    row.dataset.kind = kind;
     row.innerHTML = `<span>${label}</span><output></output><input type="range" min="${min}" max="${max}" step="${step}">`;
     const input = row.querySelector('input');
     const out = row.querySelector('output');
@@ -96,11 +106,20 @@ function buildControls() {
     $('seed').value = params.seed;
     regenerate();
   });
+  $('kind').value = params.kind;
+  $('kind').addEventListener('change', () => {
+    params.kind = $('kind').value;
+    marker = null;
+    view.setMarker(null);
+    showKind();
+    regenerate();
+  });
   $('size').value = String(params.size);
   $('size').addEventListener('change', () => {
     params.size = Number($('size').value);
     regenerate();
   });
+  showKind();
   $('mode').addEventListener('click', () => {
     mode = mode === 'relief' ? 'height' : 'relief';
     $('mode').textContent = mode === 'relief' ? 'Relief' : 'Height';
@@ -108,7 +127,7 @@ function buildControls() {
   });
   $('fit').addEventListener('click', () => view.fit());
   $('reset').addEventListener('click', () => {
-    params = { ...DEFAULTS, seed: params.seed, size: params.size };
+    params = { ...DEFAULTS, seed: params.seed, size: params.size, kind: params.kind };
     for (const el of document.querySelectorAll('[data-param]')) {
       el.value = params[el.dataset.param];
       el.dispatchEvent(new Event('input'));
@@ -117,6 +136,16 @@ function buildControls() {
   });
   $('download').addEventListener('click', download);
   $('toggle').addEventListener('click', () => document.body.classList.toggle('panel-open'));
+}
+
+// Show only the controls that apply to the current map kind.
+function showKind() {
+  for (const el of document.querySelectorAll('[data-kind]')) el.hidden = el.dataset.kind !== params.kind;
+  for (const o of $('size').options) {
+    const n = Number(o.value);
+    o.textContent = params.kind === 'world' ? `${n} × ${n / 2}` : `${n} × ${n}`;
+  }
+  $('toggle').textContent = params.kind === 'world' ? 'World' : 'Terrain';
 }
 
 function regenerate() {
@@ -131,12 +160,14 @@ function regenerate() {
     const m = e.data;
     if (m.id !== id) return;
     if (m.type === 'progress') {
-      if (m.stage === 'shape') setProgress('Shaping', m.f * 0.25);
+      if (m.stage === 'plates') setProgress('Placing plates', m.f);
+      else if (m.stage === 'shape') setProgress('Shaping', m.f * 0.25);
       else if (m.stage === 'gullies') setProgress('Carving gullies', 0.25 + m.f * 0.5);
       else if (m.stage === 'erosion') setProgress('Water erosion', 0.75 + m.f * 0.25);
     } else if (m.type === 'done') {
-      const keepView = mapParams && mapParams.size === snapshot.size;
-      map = m.map;
+      const keepView = mapParams && mapParams.size === snapshot.size && mapParams.kind === snapshot.kind;
+      map = m.map || null;
+      world = m.world || null;
       mapParams = snapshot;
       $('progress').hidden = true;
       $('timing').textContent = `${(m.ms / 1000).toFixed(1)} s`;
@@ -159,14 +190,65 @@ function setProgress(label, f) {
 }
 
 async function paint(keepView) {
+  if (world) return paintWorld(keepView);
   const n = mapParams.size;
   const px = renderHeightmap(map, n, mapParams.seaLevel, mode);
   const img = new ImageData(px, n, n);
   const bmp = await createImageBitmap(img);
+  view.wrapX = false;
+  view.overlay = null;
   view.setImage(bmp, n, n, keepView);
 }
 
+async function paintWorld(keepView) {
+  const { w, h, plates } = world;
+  const bmp = await createImageBitmap(new ImageData(renderPlates(world), w, h));
+  view.wrapX = true;
+  // Motion arrows at each plate's centre, drawn in screen space so they stay crisp.
+  view.overlay = (ctx, ox, oy, s) => {
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    const len = Math.min(60, Math.max(22, w * s * 0.035));
+    for (const pl of plates) {
+      if (!pl.area) continue;
+      const x = ox + pl.cx * s, y = oy + pl.cy * s;
+      const ex = x + pl.vx * len, ey = y + pl.vy * len;
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      const a = Math.atan2(ey - y, ex - x);
+      ctx.beginPath();
+      ctx.moveTo(ex, ey);
+      ctx.lineTo(ex - 7 * Math.cos(a - 0.5), ey - 7 * Math.sin(a - 0.5));
+      ctx.lineTo(ex - 7 * Math.cos(a + 0.5), ey - 7 * Math.sin(a + 0.5));
+      ctx.closePath();
+      ctx.fill();
+    }
+  };
+  view.setImage(bmp, w, h, keepView);
+}
+
+const BOUNDARY_NAMES = ['', 'convergent', 'divergent', 'transform'];
+
 function showInfo() {
+  if (world) {
+    const { w, h, plates, plateOf, boundary } = world;
+    if (!marker) {
+      $('info').textContent = `${plates.length} plates · tap a plate`;
+      return;
+    }
+    const i = marker.y * w + marker.x;
+    const pl = plates[plateOf[i]];
+    const share = Math.round((pl.area / (w * h)) * 100);
+    const b = boundary[i] ? ` · ${BOUNDARY_NAMES[boundary[i]]} boundary` : '';
+    $('info').textContent = `Plate ${pl.id + 1} · ${pl.continental ? 'continental' : 'oceanic'} · ${share}% of map${b}`;
+    return;
+  }
   if (!map) return;
   const n = mapParams.size;
   if (!marker || marker.x >= n || marker.y >= n) {
@@ -180,7 +262,7 @@ function showInfo() {
 
 // Greyscale PNG, pixel value = surface Y (clamped to 0..255), one pixel per block.
 function download() {
-  if (!map) return;
+  if (!map) return; // heightmaps only for now
   const n = mapParams.size;
   const c = document.createElement('canvas');
   c.width = c.height = n;
