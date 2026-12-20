@@ -15,7 +15,7 @@ import { MapView } from './view.js';
 
 // kind: 'world' = whole-planet plate map (wraps left-right), 'region' = block heightmap.
 const DEFAULTS = {
-  kind: 'world', worldView: 'elevation', worldSea: 0, mountainHeight: 1, globalTemp: 0, tempSpread: 1, axialTilt: 23.5, spin: 1, yearTime: 0,
+  kind: 'world', worldView: 'elevation', worldSea: 0, mountainHeight: 1, globalTemp: 0, tempSpread: 1, axialTilt: 23.5, spin: 1, yearTime: 0, sliderSeed: '',
   ...TERRAIN_DEFAULTS, ...PLATE_DEFAULTS, continental: ELEVATION_DEFAULTS.continental,
   landmasses: ELEVATION_DEFAULTS.landmasses,
 };
@@ -27,8 +27,11 @@ const SEEDED = {
   water: [0.2, 0.45, 0.01], mountains: [0.2, 1.1, 0.05], scale: [400, 1100, 10], warp: [0.3, 1, 0.05],
 };
 
+// Slider seed: its own seed, off (empty) by default. When set, it picks the seeded sliders'
+// values; the world seed never touches them.
 function applySeedToSliders() {
-  const rand = mulberry32(hashString(`${params.seed}#sliders`));
+  if (!params.sliderSeed) return;
+  const rand = mulberry32(hashString(`${params.sliderSeed}#sliders`));
   for (const [k, [lo, hi, step]] of Object.entries(SEEDED)) {
     params[k] = Number((lo + Math.round((rand() * (hi - lo)) / step) * step).toFixed(4));
   }
@@ -155,12 +158,22 @@ function buildControls() {
   $('seed').value = params.seed;
   $('seed').addEventListener('change', () => {
     params.seed = $('seed').value.trim() || 'seed';
-    applySeedToSliders();
     regenerate();
   });
   $('dice').addEventListener('click', () => {
     params.seed = Math.random().toString(36).slice(2, 8);
     $('seed').value = params.seed;
+    regenerate();
+  });
+  $('sliderSeed').value = params.sliderSeed;
+  $('sliderSeed').addEventListener('change', () => {
+    params.sliderSeed = $('sliderSeed').value.trim();
+    applySeedToSliders();
+    regenerate();
+  });
+  $('sliderDice').addEventListener('click', () => {
+    params.sliderSeed = Math.random().toString(36).slice(2, 8);
+    $('sliderSeed').value = params.sliderSeed;
     applySeedToSliders();
     regenerate();
   });
