@@ -141,7 +141,10 @@ flows into, as deep as that water is shown where they meet.
 
 The bar at the top shows the level of detail on screen and its cell size (LOD 0 ≈ 625 km,
 halving per level). The whole-map view draws LOD 2 (≈156 km, the simulation level) and every zoom step adds a
-level (cells drawn about 4 screen pixels across) up to LOD 12.
+level up to LOD 12. Elevation-based views are not drawn as cells: colour, relief shading and
+wetness are computed on a lattice of the level's spacing (about 4 screen pixels) and blended
+per pixel; the shore is where the blended wetness crosses zero, so coastlines are smooth and
+land and water colours never smear into each other. The plates view still shows cells.
 
 ### Terrain, natural colours (`src/terrainColor.js`)
 

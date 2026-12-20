@@ -1,8 +1,8 @@
-// Renders world map tiles: plates view or elevation view, one flat colour per cell of the
-// level being shown, so the map reads as cells at every zoom.
+// Renders world map tiles. The plates view draws one flat colour per cell; the elevation-based
+// views (relief, terrain, climate) are blended into a continuous picture (renderBlended).
 
 import {
-  NY, MAX_LEVEL, levelForZoom, TILE, TILE_UNITS0, U32, hash, plateAt, cellHit, nearestCell,
+  NX, NY, MAX_LEVEL, levelForZoom, TILE, TILE_UNITS0, U32, hash, plateAt, cellHit, nearestCell,
   BOUNDARY_COLORS, plateColor,
 } from './plates.js';
 import { heightAt, simCellAt, simFieldAt, SIM_LEVEL, isSea } from './elevation.js';
@@ -41,6 +41,7 @@ export function renderTile(world, z, tx, ty) {
     wind: 'wind', windNow: 'wind', currents: 'wind', rain: 'rain', rainNow: 'rain', zones: 'zones', terrainNow: 'terrain',
   }[world.view];
   const elevation = world.view === 'elevation' || !!field;
+  if (elevation) return renderBlended(world, z, tx, ty, L, field);
   const plate = new Uint16Array(n * n);
   const cell = new Float64Array(n * n);
   const crust = new Uint8Array(n * n);
@@ -143,6 +144,94 @@ export function renderTile(world, z, tx, ty) {
         }
       }
       px[o + 3] = 255;
+    }
+  }
+  return px;
+}
+
+// Colour of the point (cx, cy) at level L, lit by the slope, and W: how wet it is (> 0 under
+// sea or lake, by depth; < 0 on land), so the shore can be found between lattice points.
+function pointShade(world, cx, cy, L, field, s) {
+  // Height at the cell's point, lit by the slope across the cell.
+  const h = heightAt(world, cx, cy, L);
+  const sea = isSea(world, cx, cy, h); // below sea level inland is dry land or a lake
+  // Slope over at most a simulation cell, so zoomed-out cells are lit by the smooth
+  // large-scale shape rather than by whatever noise their wide span happens to cross.
+  const e = Math.min(s, 1 / (1 << SIM_LEVEL)) * 0.5;
+  const hx = heightAt(world, cx + e, cy, L) - heightAt(world, cx - e, cy, L);
+  const hy = heightAt(world, cx, cy + e, L) - heightAt(world, cx, cy - e, L);
+  // Slope in metres per metre needs a map scale; use an exaggerated nominal one so
+  // relief reads at every zoom (a cell's relief is drawn as if the cell were ~1 km wide
+  // at the simulation level, scaled down with the cell).
+  const k = 1 / (2 * e * 60000);
+  const gx = sea ? 0 : hx * k, gy = sea ? 0 : hy * k;
+  const lit = Math.max(0, (gx * 0.6 + gy * 0.6 + 0.6) / Math.sqrt(gx * gx + gy * gy + 1));
+  let col, lake = 0;
+  if (field === 'wind') {
+    // Relief in muted colour, so the arrows drawn over it carry the wind.
+    const e = elevationColor(sea ? h : Math.max(0, h)), g = (e[0] + e[1] + e[2]) / 3;
+    col = [g * 0.45 + e[0] * 0.25, g * 0.45 + e[1] * 0.25, g * 0.45 + e[2] * 0.25 + 10];
+  } else if (field === 'terrain') {
+    lake = sea ? 0 : lakeAt(world, cx, cy);
+    col = lake === 1 ? waterColor(simFieldAt(world.sim, world.sim.lakeDepth, cx, cy))
+      : lake === 2 ? SALT_FLAT : terrainColor(world, cx, cy, L, h, sea);
+  } else if (field === 'zones') {
+    col = sea ? elevationColor(h).map((v) => v * 0.55 + 25) : zoneColor(zoneAt(world, cx, cy, L, h));
+  } else if (field === 'rain') {
+    col = rainColor(rainAt(world, cx, cy, world.view === 'rainNow' ? 'time' : 'year'));
+    if (sea) col = [col[0] * 0.5 + 30, col[1] * 0.5 + 42, col[2] * 0.5 + 60];
+  } else if (field) {
+    col = temperatureColor(temperatureAt(world, cx, cy, L, h)[field]);
+    // Sea muted towards slate so coastlines read; land keeps the full colour.
+    if (sea) col = [col[0] * 0.5 + 30, col[1] * 0.5 + 42, col[2] * 0.5 + 60];
+  } else {
+    col = elevationColor(sea ? h : Math.max(0, h));
+    lake = sea ? 0 : lakeAt(world, cx, cy);
+    if (lake) col = lake === 2 ? [205, 215, 205] : elevationColor(-simFieldAt(world.sim, world.sim.lakeDepth, cx, cy));
+  }
+  const f = sea || lake ? 1 : 0.72 + 0.45 * lit;
+  const W = sea ? -h + 1 : lake === 1 ? simFieldAt(world.sim, world.sim.lakeDepth, cx, cy) : -Math.max(1, Math.abs(h));
+  return [col[0] * f, col[1] * f, col[2] * f, W];
+}
+
+// Elevation-based views as a continuous picture rather than cells: colour and wetness are
+// worked out on a lattice of the level's spacing, then blended per pixel. The shore is where
+// the blended wetness crosses zero, so coastlines are smooth curves, and colours blend only
+// between lattice points on the same side of it, so land and water never smear into each other.
+function renderBlended(world, z, tx, ty, L, field) {
+  const span = TILE_UNITS0 / (1 << z);
+  const s = 1 / (1 << L);
+  const x0 = tx * span, y0 = ty * span;
+  const gx0 = Math.floor(x0 / s), gy0 = Math.floor(y0 / s);
+  const gw = Math.ceil(span / s) + 2, gh = gw;
+  const lat = new Float32Array(gw * gh * 4);
+  const maxRow = NY << L;
+  for (let j = 0; j < gh; j++) {
+    const gy = Math.min(maxRow, Math.max(0, gy0 + j));
+    for (let i = 0; i < gw; i++) lat.set(pointShade(world, (gx0 + i) * s, gy * s, L, field, s), (j * gw + i) * 4);
+  }
+  const px = new Uint8ClampedArray(TILE * TILE * 4);
+  const ks = [0, 0, 0, 0], ws = [0, 0, 0, 0];
+  for (let v = 0; v < TILE; v++) {
+    const y = y0 + ((v + 0.5) / TILE) * span;
+    if (y < 0 || y >= NY) continue; // outside the map: transparent
+    const fy = y / s - gy0, j = Math.floor(fy), b = fy - j;
+    for (let u = 0; u < TILE; u++) {
+      const fx = (x0 + ((u + 0.5) / TILE) * span) / s - gx0, i = Math.floor(fx), a = fx - i;
+      ks[0] = (j * gw + i) * 4; ks[1] = ks[0] + 4; ks[2] = ks[0] + gw * 4; ks[3] = ks[2] + 4;
+      ws[0] = (1 - a) * (1 - b); ws[1] = a * (1 - b); ws[2] = (1 - a) * b; ws[3] = a * b;
+      let W = 0;
+      for (let q = 0; q < 4; q++) W += lat[ks[q] + 3] * ws[q];
+      const wet = W > 0;
+      let r = 0, g = 0, bl = 0, sum = 0;
+      for (let q = 0; q < 4; q++) {
+        const k = ks[q];
+        if ((lat[k + 3] > 0) !== wet) continue;
+        const w = ws[q] + 1e-6;
+        r += lat[k] * w; g += lat[k + 1] * w; bl += lat[k + 2] * w; sum += w;
+      }
+      const o = (v * TILE + u) * 4;
+      px[o] = r / sum; px[o + 1] = g / sum; px[o + 2] = bl / sum; px[o + 3] = 255;
     }
   }
   return px;
