@@ -117,7 +117,9 @@ Ocean = below-sea cells joined to at least 64 others; smaller enclosed pockets a
 depressions or lakes (`isSea`). Basins are priority-flooded from the coast; water goes to the
 steepest lower neighbour on the filled surface and is summed downstream (m³/s). A pooled basin
 at least 150 m deep at its deepest is a lake; its open water is the part 100 m deep or more
-(shallower is marsh/floodplain, water runs through). A lake gets the rain on its surface and
+(shallower is marsh/floodplain, water runs through). A river cuts through the rim of a shallow basin instead of filling it: a
+basin stays a lake only if deeper than 150 m + 200 m per tenfold of inflow above 200 m³/s, so
+lakes and closed basins are left where water is scarce or basins deep. A lake gets the rain on its surface and
 loses 1.2 × potential evaporation; if that beats its inflow it stops overflowing and shrinks to
 the lowest cells it can keep: a salt lake, with no river below it. Rivers are drawn from
 cells carrying 400 m³/s or more, width by discharge (`src/rivers.js`): each cell step is a

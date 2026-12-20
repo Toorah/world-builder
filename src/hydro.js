@@ -16,7 +16,8 @@ import { simFieldAt } from './elevation.js';
 
 const KM_PER_UNIT = 40000 / NX; // map is a planet's circumference wide
 const LAKE_MIN_DEPTH = 150;     // a basin this deep at its deepest point holds a lake
-const SHALLOWS = 100;            // pooled less deep than this: marsh and floodplain, not lake      // metres of fill before a pit counts as a lake
+const SHALLOWS = 100;
+const BREACH_BASE = 150, BREACH_PER_DECADE = 200; // rim depth a river cuts: + per 10x inflow            // pooled less deep than this: marsh and floodplain, not lake      // metres of fill before a pit counts as a lake
 export const RIVER_MIN = 400;   // m3/s drawn as a river at the simulation's scale
 
 // Potential evaporation in mm a year at a yearly mean temperature (rough, Thornthwaite-like).
@@ -110,6 +111,7 @@ export function simulateHydrology(world) {
     receiver[id] = best;
   }
 
+  const landRunoff = runoff.slice();
   // Lakes: connected pooled cells sharing one water surface; kept as a lake when its deepest
   // point is LAKE_MIN_DEPTH or more (shallower pits are taken as silted up: water runs through).
   const lakeId = new Int32Array(n).fill(-1);
@@ -137,7 +139,7 @@ export function simulateHydrology(world) {
       }
     }
     if (deepest < LAKE_MIN_DEPTH) continue;
-    const L = { cells, outlet: -1, evap: 0, salt: false, inflow: 0 };
+    const L = { cells, all: cells, deepest, outlet: -1, evap: 0, salt: false, inflow: 0, breached: false };
     for (const c of cells) {
       lakeId[c] = lakes.length;
       if (fill[c] - height[c] < SHALLOWS) continue;
@@ -172,14 +174,28 @@ export function simulateHydrology(world) {
   };
   const open = new Uint8Array(lakes.length);
   accumulate(open);
+  // Breaching: a river with enough water cuts through the rim of a shallow basin instead of
+  // filling it (a gorge, not a lake). The more water, the deeper the rim it can cut; deep
+  // basins, and shallow ones with little inflow (dry interiors), keep their lake.
+  for (const L of lakes) {
+    const outside = L.inflow - L.cells.reduce((a, c) => a + rainFlow[c], 0);
+    const cut = BREACH_BASE + BREACH_PER_DECADE * Math.log10(1 + Math.max(0, outside) / 200);
+    if (L.deepest >= cut) continue;
+    L.breached = true;
+    for (const c of L.all) { lakeId[c] = -1; runoff[c] = landRunoff[c]; }
+    L.cells = [];
+    L.evap = 0;
+  }
+  accumulate(open);
   const closed = new Uint8Array(lakes.length);
-  lakes.forEach((L, l) => { if (L.outlet >= 0 && L.inflow <= L.evap) closed[l] = 1; });
+  lakes.forEach((L, l) => { if (!L.breached && L.outlet >= 0 && L.inflow <= L.evap) closed[l] = 1; });
   const flow = accumulate(closed);
 
   // Closed lakes shrink to the lowest cells whose evaporation their inflow can pay for.
   const lakeType = new Uint8Array(n); // 0 none, 1 fresh, 2 salt
   const surface = Float32Array.from(height);
   lakes.forEach((L, l) => {
+    if (L.breached) return;
     if (!closed[l]) {
       for (const c of L.cells) { lakeType[c] = 1; surface[c] = fill[c]; }
       return;
@@ -214,7 +230,7 @@ export function simulateHydrology(world) {
   sim.lakeType = lakeType;
   sim.lakeDepth = lakeDepth;
   sim.lakeSurface = surface;
-  sim.lakeCount = { fresh: lakes.filter((L) => !L.salt).length, salt: lakes.filter((L) => L.salt).length };
+  sim.lakeCount = { fresh: lakes.filter((L) => !L.salt && !L.breached).length, salt: lakes.filter((L) => L.salt).length };
   return sim;
 }
 
