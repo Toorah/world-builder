@@ -140,7 +140,8 @@ Water is coloured by depth on one ramp, sea, lakes and rivers alike (river depth
 flows into, as deep as that water is shown where they meet.
 
 The bar at the top shows the level of detail on screen and its cell size (LOD 0 ≈ 625 km,
-halving per level). The map never draws coarser than LOD 2 (≈156 km, the simulation level).
+halving per level). The whole-map view draws LOD 2 (≈156 km, the simulation level) and every zoom step adds a
+level (cells drawn about 4 screen pixels across) up to LOD 12.
 
 ### Terrain, natural colours (`src/terrainColor.js`)
 

@@ -1,7 +1,7 @@
 import { DEFAULTS as TERRAIN_DEFAULTS } from './terrain.js';
 import {
   PLATE_DEFAULTS, generateWorld, plateAt, nearestCell,
-  NX, NY, MAX_LEVEL, MIN_LEVEL, TILE, TILE_UNITS0,
+  NX, NY, MAX_LEVEL, levelForZoom, TILE, TILE_UNITS0,
 } from './plates.js';
 import { TileLayer } from './tiles.js';
 import { simulateElevation, heightAt, simCellAt, ELEVATION_DEFAULTS, isSea, simFieldAt } from './elevation.js';
@@ -478,7 +478,7 @@ function currentArrows(ctx, ox, oy, s) {
 // Cell level currently shown, matching the view's tile choice.
 function shownLevel() {
   const dpr = window.devicePixelRatio || 1;
-  return Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, Math.round(Math.log2((view.scale * dpr * TILE_UNITS0) / TILE))));
+  return levelForZoom(Math.max(0, Math.min(MAX_LEVEL, Math.round(Math.log2((view.scale * dpr * TILE_UNITS0) / TILE)))));
 }
 
 function showInfo() {

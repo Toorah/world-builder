@@ -2,7 +2,7 @@
 // level being shown, so the map reads as cells at every zoom.
 
 import {
-  NY, MAX_LEVEL, MIN_LEVEL, TILE, TILE_UNITS0, U32, hash, plateAt, cellHit, nearestCell,
+  NY, MAX_LEVEL, levelForZoom, TILE, TILE_UNITS0, U32, hash, plateAt, cellHit, nearestCell,
   BOUNDARY_COLORS, plateColor,
 } from './plates.js';
 import { heightAt, simCellAt, simFieldAt, SIM_LEVEL, isSea } from './elevation.js';
@@ -34,7 +34,7 @@ export function elevationColor(h) {
 export function renderTile(world, z, tx, ty) {
   const n = TILE + 2; // one extra pixel on every side, to find edges on the tile border
   const span = TILE_UNITS0 / (1 << z);
-  const L = Math.max(MIN_LEVEL, Math.min(z, MAX_LEVEL));
+  const L = levelForZoom(z);
   // Views drawn from elevation cells: relief, or a climate field with the relief shading on top.
   const field = {
     temp: 'mean', tempWarm: 'warm', tempCold: 'cold', tempNow: 'now',

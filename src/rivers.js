@@ -88,6 +88,20 @@ export function attachRivers(world) {
       bedA, bedB, from: id, to: r, next: -1,
     });
   }
+  // Steps that may cross water drawn at a finer level: an end in open water, a bed near sea
+  // level, or a lake within a cell of either end (lakes are drawn smoothed, so wider).
+  const { cols, rows, lakeDepth } = world.sim;
+  const lakeNear = (c) => {
+    const i = c % cols, j = (c / cols) | 0;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      const jj = j + dj;
+      if (jj >= 0 && jj < rows && lakeDepth[jj * cols + ((i + di + cols) % cols)] > 0) return true;
+    }
+    return false;
+  };
+  for (const rv of rivers) {
+    rv.check = rv.wetA || rv.wetB || Math.min(rv.bedA, rv.bedB) < 30 || lakeNear(rv.from) || lakeNear(rv.to);
+  }
   // Downstream neighbour of each step, for fading a river into the water it joins.
   const byCell = new Map(rivers.map((rv, i) => [rv.from, i]));
   for (const rv of rivers) rv.next = byCell.get(rv.to) ?? -1;
@@ -154,7 +168,7 @@ export function drawRivers(ctx, ox, oy, s, rivers, colourOf, level, wet, depthAt
   // Pieces of a step drawn over land at this level (cached per level). Only steps that can be
   // wet are checked: an end in open water, or a bed near sea level.
   const runsOf = (r) => {
-    if (!(r.wetA || r.wetB || Math.min(r.bedA, r.bedB) < 30)) return FULL;
+    if (!r.check) return FULL;
     r.cut ??= {};
     if (!r.cut[level]) {
       const p = r.pts, out = [];
