@@ -11,7 +11,10 @@ const SLIDERS = [
   ['scale', 'Landform size', 150, 2000, 10, (v) => `${v} blocks`],
   ['roughness', 'Roughness', 0.3, 0.7, 0.01, (v) => v.toFixed(2)],
   ['warp', 'Warp', 0, 1.5, 0.05, (v) => v.toFixed(2)],
-  ['erosion', 'Erosion', 0, 6, 0.25, (v) => (v === 0 ? 'off' : v.toFixed(2))],
+  ['gullies', 'Gullies', 0, 3, 0.05, (v) => (v === 0 ? 'off' : v.toFixed(2))],
+  ['gullySize', 'Gully size', 0.3, 3, 0.05, (v) => v.toFixed(2)],
+  ['detail', 'Gully detail', 0.5, 3, 0.05, (v) => v.toFixed(2)],
+  ['erosion', 'Water erosion', 0, 6, 0.25, (v) => (v === 0 ? 'off' : v.toFixed(2))],
   ['lowlands', 'Flat lowlands', 0.7, 3, 0.05, (v) => v.toFixed(2)],
   ['seaLevel', 'Sea level Y', 0, 128, 1, (v) => String(v)],
   ['maxY', 'Highest peak Y', 80, 319, 1, (v) => String(v)],
@@ -128,8 +131,9 @@ function regenerate() {
     const m = e.data;
     if (m.id !== id) return;
     if (m.type === 'progress') {
-      if (m.stage === 'shape') setProgress('Shaping', m.f * 0.3);
-      else if (m.stage === 'erosion') setProgress('Eroding', 0.3 + m.f * 0.7);
+      if (m.stage === 'shape') setProgress('Shaping', m.f * 0.25);
+      else if (m.stage === 'gullies') setProgress('Carving gullies', 0.25 + m.f * 0.5);
+      else if (m.stage === 'erosion') setProgress('Water erosion', 0.75 + m.f * 0.25);
     } else if (m.type === 'done') {
       const keepView = mapParams && mapParams.size === snapshot.size;
       map = m.map;

@@ -22,8 +22,16 @@ One cell = one block; the output is surface Y per block.
 2. **Sea level**: the threshold is the `water` quantile of the shape, so the slider is the
    share of the map under water. Land maps to `seaLevel..maxY` through a power curve
    (`lowlands`), sea to `minY..seaLevel`.
-3. **Erosion**: droplet hydraulic erosion (`src/erosion.js`, the Beyer / Lague particle model)
-   in block units; droplets stop at the sea. Then one 3x3 smoothing pass.
+3. **Gullies**: Rune Skovbo Johansen's Advanced Terrain Erosion Filter
+   (`src/erosionFilter.js`, ported from [Shadertoy](https://www.shadertoy.com/view/wXcfWn),
+   MPL-2.0, see the [write-up](https://blog.runevision.com/2026/03/fast-and-gorgeous-erosion-filter.html)).
+   It needs smooth input, so the shape uses fewer noise octaves while it is on. It is tapered
+   to nothing at the shoreline and never raises the sea floor.
+4. **Water erosion** (optional, off by default): droplet hydraulic erosion (`src/erosion.js`,
+   the Beyer / Lague particle model) in block units; droplets stop at the sea. Then one 3x3
+   smoothing pass.
+
+`src/erosionFilter.js` is under the Mozilla Public License 2.0 (header in the file).
 
 Generation runs in a Web Worker; a new request terminates the running one.
 

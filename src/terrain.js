@@ -3,6 +3,7 @@
 
 import { hashString, mulberry32, makeSimplex2, fbm, ridged } from './noise.js';
 import { erode } from './erosion.js';
+import { erosionFilter, FILTER_DEFAULTS } from './erosionFilter.js';
 
 export const DEFAULTS = {
   seed: 'tavern',
@@ -12,7 +13,10 @@ export const DEFAULTS = {
   mountains: 0.6,   // 0 = rolling hills only, 1 = big ranges
   roughness: 0.5,   // fBm gain
   warp: 0.6,        // domain warp strength
-  erosion: 2,       // droplets per 3 cells (0 = off)
+  gullies: 1,       // erosion filter strength (0 = off)
+  gullySize: 1,     // erosion filter scale
+  detail: 1.5,      // erosion filter detail: lower keeps small gullies to steep slopes
+  erosion: 0,       // droplet erosion, droplets per 3 cells (0 = off)
   seaLevel: 63,
   minY: 20,
   maxY: 200,
@@ -55,6 +59,62 @@ function blur3(map, n) {
   map.set(out);
 }
 
+// Runs Rune Skovbo Johansen's erosion filter over the Y map. Positions and heights are both
+// converted to one "filter unit" (3 landform sizes, matching the space the filter was tuned in),
+// so slopes stay in real block terms.
+// Our 1.0 for the gullies and gully size sliders, as fractions of the filter's own defaults
+// (which suit a whole mountain range, too coarse at Minecraft scale).
+const GULLY_STRENGTH = 0.5;
+const GULLY_SCALE = 0.3;
+
+function applyErosionFilter(map, n, p, ox, oy, onProgress) {
+  const unit = 3 * p.scale; // blocks per filter unit
+  const scale = FILTER_DEFAULTS.scale * GULLY_SCALE * p.gullySize;
+  // Every block up to 1024 maps; every 2nd block (interpolated) above, where it gets slow.
+  const FILTER_STEP = n > 1024 ? 2 : 1;
+  const periodBlocks = scale * unit;
+  const octaves = Math.max(2, Math.min(8, Math.floor(Math.log2(periodBlocks / 8)) + 1));
+  const o = { ...FILTER_DEFAULTS, strength: FILTER_DEFAULTS.strength * GULLY_STRENGTH * p.gullies, scale, octaves, detail: p.detail };
+  const span = Math.max(1, p.maxY - p.seaLevel);
+
+  const cn = Math.floor((n - 1) / FILTER_STEP) + 2; // coarse samples per side, covers n-1
+  const delta = new Float32Array(cn * cn);
+  const out = new Float64Array(5);
+  const at = (x, y) => map[Math.min(n - 1, Math.max(0, y)) * n + Math.min(n - 1, Math.max(0, x))];
+  for (let cy = 0; cy < cn; cy++) {
+    const y = Math.min(n - 1, cy * FILTER_STEP);
+    for (let cx = 0; cx < cn; cx++) {
+      const x = Math.min(n - 1, cx * FILTER_STEP);
+      const h = at(x, y);
+      const sx = (at(x + 1, y) - at(x - 1, y)) / 2; // dimensionless, same in any unit
+      const sy = (at(x, y + 1) - at(x, y - 1)) / 2;
+      // -1 at the coast, 1 at the highest peak.
+      const fade = Math.max(-1, ((h - p.seaLevel) / span) * 2 - 1);
+      erosionFilter((x + ox) / unit, (y + oy) / unit, h / unit, sx, sy, fade, o, out);
+      // Offset by the negated fade target, as the filter's demo allows: raises valleys and
+      // lowers peaks, which keeps the coastline and the highest peaks roughly where they were.
+      delta[cy * cn + cx] = (out[0] - fade * out[3]) * unit;
+    }
+    if ((cy & 15) === 0) onProgress(cy / cn);
+  }
+  for (let y = 0; y < n; y++) {
+    const fy = y / FILTER_STEP, y0 = Math.floor(fy), ty = fy - y0;
+    for (let x = 0; x < n; x++) {
+      const fx = x / FILTER_STEP, x0 = Math.floor(fx), tx = fx - x0;
+      const i = y0 * cn + x0;
+      const a = delta[i] + (delta[i + 1] - delta[i]) * tx;
+      const b = delta[i + cn] + (delta[i + cn + 1] - delta[i + cn]) * tx;
+      const j = y * n + x;
+      // Under the sea the filter only deepens; it never raises the floor into islands.
+      // Taper to nothing at the shoreline so the coast keeps its beaches instead of a cliff,
+      // and under the sea only ever deepen, never raise the floor into islands.
+      const d = a + (b - a) * ty;
+      const above = map[j] - p.seaLevel;
+      map[j] += above >= 0 ? d * Math.min(1, above / 12) : Math.min(0, d);
+    }
+  }
+}
+
 export function generate(params, onProgress = () => {}) {
   const p = { ...DEFAULTS, ...params };
   const n = p.size | 0;
@@ -71,6 +131,9 @@ export function generate(params, onProgress = () => {}) {
   const s = p.scale;
   const warpAmp = p.warp * s * 0.3;
   const raw = new Float32Array(n * n);
+  // The erosion filter adds the fine detail and needs smooth input to read slope directions from.
+  const baseOct = p.gullies > 0 ? 4 : 7;
+  const ridgeOct = p.gullies > 0 ? 3 : 6;
 
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
@@ -81,10 +144,10 @@ export function generate(params, onProgress = () => {}) {
       const px = wx + warpAmp * qx;
       const py = wy + warpAmp * qy;
 
-      const base = fbm(nBase, px / s, py / s, 7, 2, p.roughness);
+      const base = fbm(nBase, px / s, py / s, baseOct, 2, p.roughness);
       // Where mountain ranges are allowed: large, smooth mask.
       const m = smoothstep(-0.05, 0.45, fbm(nMask, px / (s * 1.6), py / (s * 1.6), 3));
-      const r = ridged(nRidge, px / (s * 0.5), py / (s * 0.5), 6, 2, 0.5);
+      const r = ridged(nRidge, px / (s * 0.5), py / (s * 0.5), ridgeOct, 2, 0.5);
       // Ranges only rise on land-ish ground so they do not stand up out of deep sea.
       const land = smoothstep(-0.2, 0.2, base);
       raw[y * n + x] = base + p.mountains * m * land * r * 1.4;
@@ -112,6 +175,8 @@ export function generate(params, onProgress = () => {}) {
       map[i] = p.seaLevel + 0.5 - Math.pow(t, 0.6) * down;
     }
   }
+
+  if (p.gullies > 0) applyErosionFilter(map, n, p, ox, oy, (f) => onProgress('gullies', f));
 
   if (p.erosion > 0) {
     const droplets = Math.floor((n * n * p.erosion) / 3);
