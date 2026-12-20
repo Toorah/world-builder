@@ -110,6 +110,25 @@ is the drier half's rate). Standard Köppen colours; tap for the code, its name,
 range and the yearly rain. Known bias: the naive rectangle gives polar rows the same width as
 the equator, so ice cap and tundra cover far more of the map than of a real planet's area.
 
+### Rivers and lakes (`src/hydro.js`)
+
+Runoff = rain beyond potential evaporation (300 + 30·T mm a year) plus a tenth of the rest.
+Ocean = below-sea cells joined to at least 64 others; smaller enclosed pockets are dry
+depressions or lakes (`isSea`). Basins are priority-flooded from the coast; water goes to the
+steepest lower neighbour on the filled surface and is summed downstream (m³/s). A pooled basin
+at least 150 m deep at its deepest is a lake; its open water is the part 100 m deep or more
+(shallower is marsh/floodplain, water runs through). A lake gets the rain on its surface and
+loses 1.2 × potential evaporation; if that beats its inflow it stops overflowing and shrinks to
+the lowest cells it can keep: a salt lake, with no river below it. Rivers are drawn from
+cells carrying 400 m³/s or more, width by discharge.
+
+### Terrain, natural colours (`src/terrainColor.js`)
+
+Ground colour from wetness (rain ÷ potential evaporation: desert, steppe, grass, forest) tinted
+by warmth (tropical, temperate, boreal), tundra and ice where summers are cold, bare rock high
+up, snow where it is freezing at the time of year set, sea ice below -1.8 °C, lakes and salt
+flats. Follows the Time of year slider (▶ on Elevation switches to it).
+
 ### Time of year
 
 The **Time of year** slider (0 = 1 January) blends the two half-year states by a seasonal

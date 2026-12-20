@@ -4,10 +4,11 @@ import {
   NX, NY, MAX_LEVEL, TILE, TILE_UNITS0,
 } from './plates.js';
 import { TileLayer } from './tiles.js';
-import { simulateElevation, heightAt, simCellAt, ELEVATION_DEFAULTS } from './elevation.js';
+import { simulateElevation, heightAt, simCellAt, ELEVATION_DEFAULTS, isSea } from './elevation.js';
 import { simulateTemperature, temperatureAt, simulateWind, windAt, windFrom, setTimeOfYear } from './climate.js';
 import { simulateRain, rainAt } from './rain.js';
 import { zoneAt, zoneName } from './biomes.js';
+import { simulateHydrology, RIVER_MIN } from './hydro.js';
 import { simulateCurrents, currentAt } from './ocean.js';
 import { hashString, mulberry32 } from './noise.js';
 import { renderHeightmap } from './render.js';
@@ -253,7 +254,7 @@ function togglePlay() {
   $('play').textContent = playing ? '❚❚' : '▶';
   if (!playing || !world) return;
   // Starting on a view that does not change with the season: show its "now" version.
-  const now = { temp: 'tempNow', tempWarm: 'tempNow', tempCold: 'tempNow', wind: 'windNow', rain: 'rainNow' }[world.view];
+  const now = { temp: 'tempNow', tempWarm: 'tempNow', tempCold: 'tempNow', wind: 'windNow', rain: 'rainNow', elevation: 'terrainNow' }[world.view];
   if (now) {
     $('worldView').value = now;
     $('worldView').dispatchEvent(new Event('change'));
@@ -345,6 +346,8 @@ function regenerateWorld() {
   simulateWind(world);
   simulateCurrents(world);
   simulateRain(world);
+  simulateHydrology(world);
+  rivers = riverSegments(world);
   setTimeOfYear(world, params.yearTime);
   world.view = params.worldView;
   map = null;
@@ -362,7 +365,8 @@ function paintWorld(keepView) {
   document.querySelector('.legend').hidden = world.view !== 'plates';
   view.wrapX = true;
   // Motion arrows at each plate's centre, drawn in screen space so they stay crisp.
-  view.overlay = world.view.startsWith('wind') ? windArrows : world.view === 'currents' ? currentArrows : world.view !== 'plates' ? null : (ctx, ox, oy, s) => {
+  view.overlay = world.view.startsWith('wind') ? windArrows : world.view === 'currents' ? currentArrows
+    : RIVER_VIEWS.has(world.view) ? riverLines : world.view !== 'plates' ? null : (ctx, ox, oy, s) => {
     ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
     ctx.fillStyle = 'rgba(255,255,255,0.9)';
@@ -431,6 +435,38 @@ function flowArrows(ctx, ox, oy, s, sample, full, colour) {
   }
 }
 
+// Rivers: a segment from each simulation cell carrying more than RIVER_MIN to the cell it
+// drains into, width growing with discharge. Built once per world, drawn in screen space.
+const RIVER_VIEWS = new Set(['elevation', 'terrainNow']);
+let rivers = [];
+function riverSegments(w) {
+  const { flow, receiver, px, py } = w.sim;
+  const out = [];
+  for (let id = 0; id < flow.length; id++) {
+    const r = receiver[id];
+    if (w.sim.ocean[id] || r < 0 || flow[id] < RIVER_MIN || (w.sim.inLake[id] && w.sim.inLake[r])) continue;
+    let x2 = px[r];
+    if (x2 - px[id] > NX / 2) x2 -= NX; else if (px[id] - x2 > NX / 2) x2 += NX;
+    out.push([px[id], py[id], x2, py[r], Math.min(4.5, 0.7 + 0.9 * Math.log2(flow[id] / RIVER_MIN))]);
+  }
+  return out;
+}
+function riverLines(ctx, ox, oy, s) {
+  const zoom = Math.min(2.5, Math.max(1, s / 30));
+  const paths = new Map(); // rounded width -> Path2D
+  for (const [x1, y1, x2, y2, wd] of rivers) {
+    const k = Math.round(wd * zoom * 2) / 2;
+    if (!paths.has(k)) paths.set(k, new Path2D());
+    const p = paths.get(k);
+    p.moveTo(ox + x1 * s, oy + y1 * s);
+    p.lineTo(ox + x2 * s, oy + y2 * s);
+  }
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = world.view === 'terrainNow' ? 'rgb(36,78,118)' : 'rgb(80,135,190)';
+  for (const [k, p] of paths) { ctx.lineWidth = k; ctx.stroke(p); }
+}
+
 function windArrows(ctx, ox, oy, s) {
   flowArrows(ctx, ox, oy, s, (x, y) => windAt(world, x, y, world.view === 'windNow' ? 'time' : 'wind'), 8, () => 'rgba(255,255,255,0.95)');
 }
@@ -458,12 +494,13 @@ function showInfo() {
     const L = shownLevel();
     const pl = plates[plateAt(world, marker.x, marker.y, L)];
     const h = Math.round(heightAt(world, marker.x, marker.y, L));
-    const where = h < 0 ? `${-h} m deep` : `${h} m`;
+    const sea = isSea(world, marker.x, marker.y, h);
+    const where = sea ? `${-h} m deep` : h < 0 ? `${h} m (below sea level)` : `${h} m`;
     const crust = world.sim.crust[simCellAt(world, marker.x, marker.y)] ? 'continental' : 'oceanic';
     const t = temperatureAt(world, marker.x, marker.y, L, h);
     const c = (v) => `${Math.round(v)}°`;
     if (world.view === 'zones') {
-      const z = h >= 0 ? zoneAt(world, marker.x, marker.y, L, h) : null;
+      const z = !sea ? zoneAt(world, marker.x, marker.y, L, h) : null;
       $('info').textContent = z ? `${where} · ${z} ${zoneName(z)} · ${c(t.cold)} to ${c(t.warm)} C · ${Math.round(rainAt(world, marker.x, marker.y))} mm`
         : `${where} · sea`;
     } else if (world.view === 'rain') {
@@ -475,7 +512,7 @@ function showInfo() {
     } else if (world.view === 'currents') {
       const cu = currentAt(world, marker.x, marker.y);
       const heat = Math.abs(cu.heat) < 0.5 ? '' : ` · ${cu.heat > 0 ? 'warm' : 'cold'}, ${cu.heat > 0 ? '+' : ''}${Math.round(cu.heat)}°`;
-      $('info').textContent = h >= 0 ? `${where} · land${heat ? `${heat} from the sea` : ''}`
+      $('info').textContent = !sea ? `${where} · land${heat ? `${heat} from the sea` : ''}`
         : `${where} · current ${cu.speed.toFixed(2)} m/s toward ${toward(cu)}${heat}`;
     } else if (world.view.startsWith('wind')) {
       const w = windAt(world, marker.x, marker.y, world.view === 'windNow' ? 'time' : 'wind');
@@ -484,7 +521,13 @@ function showInfo() {
     } else if (world.view.startsWith('temp')) {
       $('info').textContent = `${where} · mean ${c(t.mean)} C · warmest ${c(t.warm)} · coldest ${c(t.cold)}`;
     } else {
-      $('info').textContent = `${where} · ${c(t.mean)} C · plate ${pl.id + 1}, ${crust} crust · L${L}`;
+      const cell = simCellAt(world, marker.x, marker.y);
+      const lake = world.sim.lakeType[cell];
+      const f = world.sim.flow[cell];
+      const water = sea ? '' : lake ? ` · ${lake === 2 ? 'salt' : 'fresh'} lake` : f >= RIVER_MIN ? ` · river ~${Math.round(f / 10) * 10} m³/s` : '';
+      $('info').textContent = world.view === 'terrainNow'
+        ? `${where}${water}${sea ? '' : ` · ${zoneName(zoneAt(world, marker.x, marker.y, L, h))}`} · ${c(t.now)} C around ${dateOf(params.yearTime)}`
+        : `${where}${water} · ${c(t.mean)} C · plate ${pl.id + 1}, ${crust} crust · L${L}`;
     }
     return;
   }

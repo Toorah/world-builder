@@ -47,7 +47,7 @@ export function simulateTemperature(world, params = {}) {
   // Distance to the sea (map units), breadth-first over the 8-neighbour grid.
   const seaDist = new Float32Array(n).fill(Infinity);
   let frontier = [];
-  for (let id = 0; id < n; id++) if (height[id] < 0) { seaDist[id] = 0; frontier.push(id); }
+  for (let id = 0; id < n; id++) if (sim.ocean[id]) { seaDist[id] = 0; frontier.push(id); }
   const step = 1 / (1 << sim.level);
   while (frontier.length) {
     const next = [];
@@ -73,7 +73,7 @@ export function simulateTemperature(world, params = {}) {
   for (let id = 0; id < n; id++) {
     const lat = Math.abs(latitude(py[id]));
     const base = (3 + 30 * Math.sin((lat * Math.PI) / 180)) * (p.axialTilt / EARTH_TILT);
-    const inland = height[id] < 0 ? 0.35 : 0.5 + 0.9 * Math.min(1, seaDist[id] / 6);
+    const inland = sim.ocean[id] ? 0.35 : 0.5 + 0.9 * Math.min(1, seaDist[id] / 6);
     swing[id] = base * inland;
   }
   sim.seaDist = seaDist;
@@ -228,7 +228,7 @@ export function simulateWind(world) {
         const c = Math.cos(th), sn = Math.sin(th);
         x += THERMAL * (ax * c - ay * sn);
         y += THERMAL * (ax * sn + ay * c);
-        const f = height[id] < 0 ? 1 : 0.7; // friction over land
+        const f = sim.ocean[id] ? 1 : 0.7; // friction over land
         wx[id] = x * f;
         wy[id] = y * f;
       }

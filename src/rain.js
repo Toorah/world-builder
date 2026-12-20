@@ -71,7 +71,7 @@ export function simulateRain(world) {
         const T = temp[id];
         qsat[id] = Math.exp(0.065 * Math.min(35, T));
         const speed = Math.hypot(wx[id], wy[id]);
-        evap[id] = height[id] < 0 ? 0.04 * (0.5 + speed / 8) * Math.min(1, Math.max(0.15, (T + 6) / 6)) : 0.004; // ice cuts evaporation
+        evap[id] = sim.ocean[id] ? 0.04 * (0.5 + speed / 8) * Math.min(1, Math.max(0.15, (T + 6) / 6)) : 0.004; // ice cuts evaporation
         const div = dv[id];
         const up = (wx[id] * dhx[id] / cs[id] + wy[id] * dhy[id]) / (8 * 600); // 1 = 8 m/s up 600 m a cell
         let r = 0.014 * Math.min(3, Math.max(0.1, 1 - 450 * div));
@@ -106,7 +106,7 @@ export function simulateRain(world) {
         if (v - p > qsat[id]) p = v - qsat[id];
         // Over land about half the rain evaporates again from soil and plants, so moisture
         // reaches continental interiors (recycling).
-        v -= height[id] < 0 ? p : p * 0.5;
+        v -= sim.ocean[id] ? p : p * 0.5;
         q[id] = v;
         if (step >= AVERAGE_FROM) acc[id] += p;
       }

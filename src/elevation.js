@@ -58,7 +58,7 @@ function hash01(a, b, seed) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-class MinHeap {
+export class MinHeap {
   constructor() { this.a = []; }
   get size() { return this.a.length; }
   push(k, v) {
@@ -256,8 +256,30 @@ export function simulateElevation(world, params = {}) {
     height[id] = h - p.seaLevel;
   }
 
-  world.sim = { level: k, cols, rows, px, py, plate, crust, height };
+  // Ocean: below-sea cells connected to a large body of water. A small pocket below sea level
+  // inside a continent is a dry depression (or a lake, see hydro.js), not sea.
+  const ocean = new Uint8Array(n), seen = new Uint8Array(n);
+  for (let id = 0; id < n; id++) {
+    if (seen[id] || height[id] >= 0) continue;
+    const comp = [id];
+    seen[id] = 1;
+    for (let q = 0; q < comp.length; q++) {
+      neighbours(comp[q], (m) => { if (!seen[m] && height[m] < 0) { seen[m] = 1; comp.push(m); } });
+    }
+    if (comp.length >= OCEAN_MIN_CELLS) for (const c of comp) ocean[c] = 1;
+  }
+  const oceanF = Float32Array.from(ocean);
+
+  world.sim = { level: k, cols, rows, px, py, plate, crust, height, ocean, oceanF };
   return world.sim;
+}
+
+const OCEAN_MIN_CELLS = 64; // about 1.5 million km2: smaller enclosed water is a basin
+
+// Whether a point at height h is open sea: below sea level and in or beside an ocean cell
+// (smoothed, so coasts keep their fine detail and only enclosed pockets turn dry).
+export function isSea(world, x, y, h) {
+  return h < 0 && simFieldAt(world.sim, world.sim.oceanF, x, y) > 0.35;
 }
 
 // Crust at (x, y): 1 continental, 0 oceanic (from the nearest simulation cell).

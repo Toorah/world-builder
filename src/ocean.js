@@ -27,7 +27,7 @@ export function simulateCurrents(world) {
   const spin = sim.spin >= 0 ? 1 : -1;
   const [wx, wy] = sim.wind.wind;
   const sea = new Uint8Array(n);
-  for (let j = 1; j < rows - 1; j++) for (let i = 0; i < cols; i++) sea[j * cols + i] = height[j * cols + i] < 0 ? 1 : 0;
+  for (let j = 1; j < rows - 1; j++) for (let i = 0; i < cols; i++) sea[j * cols + i] = sim.ocean[j * cols + i];
   const idx = (i, j) => j * cols + ((i + cols) % cols);
 
   // Wind curl, north-up: dv/dx - du/dy. Map y runs south, so v = -wy and d/dy = -d/dj.
@@ -91,7 +91,7 @@ export function simulateCurrents(world) {
   // Spread along and off the shore (sea cells only), then fade inland with distance to sea.
   blurMasked(anom, wsum, cols, rows, 2, 3);
   for (let id = 0; id < n; id++) {
-    if (!sea[id] && height[id] >= 0) anom[id] *= Math.exp(-sim.seaDist[id] / 0.6);
+    if (!sea[id]) anom[id] *= Math.exp(-sim.seaDist[id] / 0.6);
   }
   sim.current = [cx, cy];
   sim.currentHeat = anom;

@@ -5,10 +5,12 @@ import {
   NY, MAX_LEVEL, TILE, TILE_UNITS0, U32, hash, plateAt, cellHit, nearestCell,
   BOUNDARY_COLORS, plateColor,
 } from './plates.js';
-import { heightAt, simCellAt, SIM_LEVEL } from './elevation.js';
+import { heightAt, simCellAt, SIM_LEVEL, isSea } from './elevation.js';
 import { temperatureAt, temperatureColor } from './climate.js';
 import { rainAt, rainColor } from './rain.js';
 import { zoneAt, zoneColor } from './biomes.js';
+import { lakeAt } from './hydro.js';
+import { terrainColor, LAKE_FRESH, SALT_FLAT } from './terrainColor.js';
 
 function lerp(a, b, t) { return a + (b - a) * t; }
 
@@ -36,7 +38,7 @@ export function renderTile(world, z, tx, ty) {
   // Views drawn from elevation cells: relief, or a climate field with the relief shading on top.
   const field = {
     temp: 'mean', tempWarm: 'warm', tempCold: 'cold', tempNow: 'now',
-    wind: 'wind', windNow: 'wind', currents: 'wind', rain: 'rain', rainNow: 'rain', zones: 'zones',
+    wind: 'wind', windNow: 'wind', currents: 'wind', rain: 'rain', rainNow: 'rain', zones: 'zones', terrainNow: 'terrain',
   }[world.view];
   const elevation = world.view === 'elevation' || !!field;
   const plate = new Uint16Array(n * n);
@@ -59,6 +61,7 @@ export function renderTile(world, z, tx, ty) {
           // Height at the cell's point, lit by the slope across the cell.
           const cx = c.x, cy = c.y;
           const h = heightAt(world, cx, cy, L);
+          const sea = isSea(world, cx, cy, h); // below sea level inland is dry land or a lake
           // Slope over at most a simulation cell, so zoomed-out cells are lit by the smooth
           // large-scale shape rather than by whatever noise their wide span happens to cross.
           const e = Math.min(s, 1 / (1 << SIM_LEVEL)) * 0.5;
@@ -68,24 +71,31 @@ export function renderTile(world, z, tx, ty) {
           // relief reads at every zoom (a cell's relief is drawn as if the cell were ~1 km wide
           // at the simulation level, scaled down with the cell).
           const k = 1 / (2 * e * 60000);
-          const gx = h < 0 ? 0 : hx * k, gy = h < 0 ? 0 : hy * k;
+          const gx = sea ? 0 : hx * k, gy = sea ? 0 : hy * k;
           const lit = Math.max(0, (gx * 0.6 + gy * 0.6 + 0.6) / Math.sqrt(gx * gx + gy * gy + 1));
-          let col;
+          let col, lake = 0;
           if (field === 'wind') {
             // Relief in muted colour, so the arrows drawn over it carry the wind.
-            const e = elevationColor(h), g = (e[0] + e[1] + e[2]) / 3;
+            const e = elevationColor(sea ? h : Math.max(0, h)), g = (e[0] + e[1] + e[2]) / 3;
             col = [g * 0.45 + e[0] * 0.25, g * 0.45 + e[1] * 0.25, g * 0.45 + e[2] * 0.25 + 10];
+          } else if (field === 'terrain') {
+            lake = sea ? 0 : lakeAt(world, cx, cy);
+            col = lake === 1 ? LAKE_FRESH : lake === 2 ? SALT_FLAT : terrainColor(world, cx, cy, L, h, sea);
           } else if (field === 'zones') {
-            col = h < 0 ? elevationColor(h).map((v) => v * 0.55 + 25) : zoneColor(zoneAt(world, cx, cy, L, h));
+            col = sea ? elevationColor(h).map((v) => v * 0.55 + 25) : zoneColor(zoneAt(world, cx, cy, L, h));
           } else if (field === 'rain') {
             col = rainColor(rainAt(world, cx, cy, world.view === 'rainNow' ? 'time' : 'year'));
-            if (h < 0) col = [col[0] * 0.5 + 30, col[1] * 0.5 + 42, col[2] * 0.5 + 60];
+            if (sea) col = [col[0] * 0.5 + 30, col[1] * 0.5 + 42, col[2] * 0.5 + 60];
           } else if (field) {
             col = temperatureColor(temperatureAt(world, cx, cy, L, h)[field]);
             // Sea muted towards slate so coastlines read; land keeps the full colour.
-            if (h < 0) col = [col[0] * 0.5 + 30, col[1] * 0.5 + 42, col[2] * 0.5 + 60];
-          } else col = elevationColor(h);
-          const f = h < 0 ? 1 : 0.72 + 0.45 * lit;
+            if (sea) col = [col[0] * 0.5 + 30, col[1] * 0.5 + 42, col[2] * 0.5 + 60];
+          } else {
+            col = elevationColor(sea ? h : Math.max(0, h));
+            lake = sea ? 0 : lakeAt(world, cx, cy);
+            if (lake) col = lake === 2 ? [205, 215, 205] : [80, 135, 190];
+          }
+          const f = sea || lake ? 1 : 0.72 + 0.45 * lit;
           shade.set(id, [col[0] * f, col[1] * f, col[2] * f]);
         }
       } else {
