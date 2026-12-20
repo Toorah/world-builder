@@ -19,6 +19,7 @@ export class TileLayer {
       const w = new Worker(new URL('./tileWorker.js', import.meta.url), { type: 'module' });
       w.busy = false;
       w.onmessage = (e) => this.done(w, e.data);
+      w.onerror = (e) => console.error('tile worker:', e.message);
       this.workers.push(w);
     }
   }

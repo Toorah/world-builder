@@ -32,6 +32,22 @@ Plates are continental or oceanic and have a random motion vector; borders are c
 relative motion as converging (red), spreading (blue) or sliding past (yellow). Tap for the
 plate and the cell under your finger.
 
+### Elevation (`src/elevation.js`)
+
+Simulated on a fixed level (`SIM_LEVEL` = 2: 256 x 128 cells), the level that later climate
+simulations will share. Each simulation cell gets its distance to the nearest plate border and
+the plate across it (multi-source Dijkstra), then metres from rules: continental plates sit
+just above sea level and sink to a shelf at passive margins, oceanic floor is ~4 km deep and
+rises to a neighbouring continent's shelf; converging borders build collision ranges
+(continent-continent), coastal ranges plus a trench (ocean under continent) or an island arc
+plus a trench (ocean-ocean); spreading borders make mid-ocean ridges or rift valleys; sliding
+borders get broken relief. Wrapping noise adds inland seas, islands and plateaus.
+
+Finer levels take a Gaussian-weighted average of nearby simulation cells plus noise octaves
+finer than the simulation (rugged where high), so coasts and hills sharpen as you zoom while
+the large shape stays put. Each displayed cell is one colour (hypsometric tint) lit by the
+slope across it. Sliders: sea level and mountain height.
+
 ## Terrain pipeline (`src/terrain.js`)
 
 One cell = one block; the output is surface Y per block.

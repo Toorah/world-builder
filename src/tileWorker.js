@@ -1,4 +1,4 @@
-import { renderTile } from './plates.js';
+import { renderTile } from './worldRender.js';
 
 let world = null;
 let gen = -1;

@@ -1,14 +1,18 @@
 import { DEFAULTS as TERRAIN_DEFAULTS } from './terrain.js';
 import {
-  PLATE_DEFAULTS, generateWorld, plateAt, cellHit,
+  PLATE_DEFAULTS, generateWorld, plateAt,
   NX, NY, MAX_LEVEL, TILE, TILE_UNITS0,
 } from './plates.js';
 import { TileLayer } from './tiles.js';
+import { simulateElevation, heightAt } from './elevation.js';
 import { renderHeightmap } from './render.js';
 import { MapView } from './view.js';
 
 // kind: 'world' = whole-planet plate map (wraps left-right), 'region' = block heightmap.
-const DEFAULTS = { kind: 'world', ...TERRAIN_DEFAULTS, ...PLATE_DEFAULTS };
+const DEFAULTS = {
+  kind: 'world', worldView: 'elevation', worldSea: 0, mountainHeight: 1,
+  ...TERRAIN_DEFAULTS, ...PLATE_DEFAULTS,
+};
 
 const $ = (id) => document.getElementById(id);
 
@@ -18,6 +22,8 @@ const SLIDERS = [
   ['continental', 'Continental plates', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, 'world'],
   ['sizeVariation', 'Size variation', 0, 1, 0.05, (v) => v.toFixed(2), 'world'],
   ['plateRoughness', 'Border roughness', 0, 1.5, 0.05, (v) => v.toFixed(2), 'world'],
+  ['worldSea', 'Sea level', -2000, 2000, 50, (v) => `${v > 0 ? '+' : ''}${v} m`, 'world'],
+  ['mountainHeight', 'Mountain height', 0, 2, 0.05, (v) => v.toFixed(2), 'world'],
   ['water', 'Water', 0, 0.8, 0.01, (v) => `${Math.round(v * 100)}%`],
   ['mountains', 'Mountains', 0, 1.5, 0.05, (v) => v.toFixed(2)],
   ['scale', 'Landform size', 150, 2000, 10, (v) => `${v} blocks`],
@@ -130,6 +136,16 @@ function buildControls() {
     paint(true);
   });
   $('fit').addEventListener('click', () => view.fit());
+  $('worldView').textContent = params.worldView === 'plates' ? 'Plates' : 'Elevation';
+  $('worldView').addEventListener('click', () => {
+    params.worldView = params.worldView === 'plates' ? 'elevation' : 'plates';
+    $('worldView').textContent = params.worldView === 'plates' ? 'Plates' : 'Elevation';
+    writeHash();
+    if (!world) return;
+    world.view = params.worldView;
+    tileLayer.setWorld(world);
+    paintWorld(true);
+  });
   $('reset').addEventListener('click', () => {
     params = { ...DEFAULTS, seed: params.seed, size: params.size, kind: params.kind };
     for (const el of document.querySelectorAll('[data-param]')) {
@@ -215,6 +231,8 @@ function regenerateWorld() {
   const t0 = performance.now();
   const keepView = mapParams && mapParams.kind === 'world';
   world = generateWorld(params);
+  simulateElevation(world, { seaLevel: params.worldSea, mountainHeight: params.mountainHeight });
+  world.view = params.worldView;
   map = null;
   mapParams = { ...params };
   if (!tileLayer) tileLayer = new TileLayer(() => view.draw());
@@ -227,9 +245,10 @@ function regenerateWorld() {
 
 function paintWorld(keepView) {
   const { plates } = world;
+  document.querySelector('.legend').hidden = world.view !== 'plates';
   view.wrapX = true;
   // Motion arrows at each plate's centre, drawn in screen space so they stay crisp.
-  view.overlay = (ctx, ox, oy, s) => {
+  view.overlay = world.view !== 'plates' ? null : (ctx, ox, oy, s) => {
     ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
     ctx.fillStyle = 'rgba(255,255,255,0.9)';
@@ -272,8 +291,9 @@ function showInfo() {
     }
     const L = shownLevel();
     const pl = plates[plateAt(world, marker.x, marker.y, L)];
-    const share = Math.round((pl.area / (NX * NY)) * 100);
-    $('info').textContent = `Plate ${pl.id + 1} · ${pl.continental ? 'continental' : 'oceanic'} · ${share}% · cell L${L} ${cellHit.i},${cellHit.j}`;
+    const h = Math.round(heightAt(world, marker.x, marker.y, L));
+    const where = h < 0 ? `${-h} m deep` : `${h} m`;
+    $('info').textContent = `${where} · plate ${pl.id + 1}, ${pl.continental ? 'continental' : 'oceanic'} · cell L${L}`;
     return;
   }
   if (!map) return;

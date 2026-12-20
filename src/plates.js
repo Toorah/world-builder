@@ -26,13 +26,13 @@ export const PLATE_DEFAULTS = {
 };
 
 // Integer hash of a cell (i, j, level) and seed -> uint32.
-function hash(i, j, k, seed) {
+export function hash(i, j, k, seed) {
   let h = seed ^ Math.imul(i, 0x27d4eb2d) ^ Math.imul(j, 0x165667b1) ^ Math.imul(k + 1, 0x9e3779b1);
   h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
   return (h ^ (h >>> 16)) >>> 0;
 }
-const U32 = 1 / 4294967296;
+export const U32 = 1 / 4294967296;
 
 // Result of nearestCell, kept in module scope to avoid allocating per pixel.
 const hit = { i: 0, j: 0, x: 0, y: 0 };
@@ -62,6 +62,13 @@ export function nearestCell(x, y, k, seed) {
     }
   }
   return hit;
+}
+
+// The point of cell (i, j) at level k, in map units (same jitter as nearestCell).
+export function cellPoint(i, j, k, seed) {
+  const s = 1 / (1 << k);
+  const h = hash(i, j, k, seed);
+  return [(i + 0.1 + 0.8 * ((h & 0xffff) / 65536)) * s, (j + 0.1 + 0.8 * ((h >>> 16) / 65536)) * s];
 }
 
 // Plate at (x, y) seen at level L. Also leaves the level-L cell in `cellHit`.
@@ -220,54 +227,3 @@ export function plateColor(pl) {
 
 export const TILE = 256;       // tile size in pixels
 export const TILE_UNITS0 = 16; // level-0 units across a zoom-0 tile, so 4 x 2 tiles cover the map
-
-// Renders tile (z, tx, ty) to RGBA. Cells shown are level min(z, MAX_LEVEL): ~16 across a tile.
-export function renderTile(world, z, tx, ty) {
-  // One extra pixel on every side, to find edges on the tile border.
-  const n = TILE + 2;
-  const span = TILE_UNITS0 / (1 << z);
-  const L = Math.min(z, MAX_LEVEL);
-  const plate = new Uint16Array(n * n);
-  const cell = new Float64Array(n * n);
-  for (let v = 0; v < n; v++) {
-    const y = (ty + (v - 0.5) / TILE) * span;
-    for (let u = 0; u < n; u++) {
-      const x = (tx + (u - 0.5) / TILE) * span;
-      const i = v * n + u;
-      if (y < 0 || y >= NY) { plate[i] = 0xffff; cell[i] = -1; continue; }
-      plate[i] = plateAt(world, x, y, L);
-      cell[i] = cellHit.j * 1e7 + cellHit.i;
-    }
-  }
-  const colors = world.plates.map(plateColor);
-  const px = new Uint8ClampedArray(TILE * TILE * 4);
-  const other = (a, b) => (b !== a && b !== 0xffff ? b : -1);
-  for (let v = 0; v < TILE; v++) {
-    for (let u = 0; u < TILE; u++) {
-      const i = (v + 1) * n + (u + 1);
-      const o = (v * TILE + u) * 4;
-      const a = plate[i];
-      if (a === 0xffff) continue; // outside the map (above or below): transparent
-      // Plate border on both sides of the edge, so it is two pixels wide.
-      let b = other(a, plate[i + 1]);
-      if (b < 0) b = other(a, plate[i - 1]);
-      if (b < 0) b = other(a, plate[i + n]);
-      if (b < 0) b = other(a, plate[i - n]);
-      if (b >= 0) {
-        const c = BOUNDARY_COLORS[world.btype[a * world.count + b]];
-        px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2];
-      } else {
-        // Each cell slightly lighter or darker so cells read; cell edges darker still.
-        const ci = cell[i];
-        const tint = 0.93 + 0.14 * (hash(ci % 1e7, Math.floor(ci / 1e7), L, 7) * U32);
-        const edge = cell[i + 1] !== ci || cell[i + n] !== ci ? 0.82 : 1;
-        const base = colors[a];
-        px[o] = base[0] * tint * edge;
-        px[o + 1] = base[1] * tint * edge;
-        px[o + 2] = base[2] * tint * edge;
-      }
-      px[o + 3] = 255;
-    }
-  }
-  return px;
-}
