@@ -1,4 +1,5 @@
 import { renderTile } from './worldRender.js';
+import { attachRivers } from './rivers.js';
 
 let world = null;
 let gen = -1;
@@ -7,6 +8,7 @@ self.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'world') {
     world = m.world;
+    if (world.sim.flow) attachRivers(world);
     gen = m.gen;
     return;
   }

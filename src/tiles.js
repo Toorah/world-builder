@@ -50,7 +50,9 @@ export class TileLayer {
     this.gens.clear();
     this.pending.clear();
     this.queue = [];
-    for (const w of this.workers) w.postMessage({ type: 'world', world, gen: this.gen });
+    // Functions do not cross to a worker; each worker rebuilds the rivers from the simulation.
+    const plain = { ...world, carve: undefined, rivers: undefined };
+    for (const w of this.workers) w.postMessage({ type: 'world', world: plain, gen: this.gen });
   }
 
   key(z, tx, ty) { return `${z}/${tx}/${ty}`; }

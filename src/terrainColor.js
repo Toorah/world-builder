@@ -20,13 +20,27 @@ const STEPPE_HOT = [170, 150, 95], STEPPE_COLD = [140, 135, 100];
 const GRASS_HOT = [125, 128, 62], GRASS_COLD = [105, 120, 72];
 const FOREST_TROPIC = [28, 72, 30], FOREST_TEMPERATE = [52, 88, 44], FOREST_BOREAL = [38, 60, 44];
 const TUNDRA = [128, 122, 104], ICE = [236, 241, 246], SNOW = [244, 246, 250], ROCK = [118, 110, 102];
-const SEA_DEEP = [12, 26, 62], SEA_SHALLOW = [38, 92, 132], SEA_ICE = [222, 230, 238];
-export const LAKE_FRESH = [36, 78, 118], SALT_FLAT = [222, 216, 200];
+const SEA_ICE = [222, 230, 238];
+export const SALT_FLAT = [222, 216, 200];
+
+// Water colour by depth in metres, the same for sea, lakes and rivers, so a river mouth takes
+// the colour of the shallow coast it runs into.
+const WATER = [[0, [74, 138, 160]], [30, [50, 110, 146]], [200, [38, 92, 132]], [1500, [22, 52, 96]], [4000, [12, 26, 62]]];
+export function waterColor(d) {
+  for (let i = 1; i < WATER.length; i++) {
+    const [b, cb] = WATER[i];
+    if (d <= b) {
+      const [a, ca] = WATER[i - 1];
+      return mix(ca, cb, (d - a) / (b - a));
+    }
+  }
+  return WATER[WATER.length - 1][1];
+}
 
 export function terrainColor(world, x, y, L, h, sea) {
   const t = temperatureAt(world, x, y, L, h);
   if (sea) {
-    const c = mix(SEA_SHALLOW, SEA_DEEP, smooth(-200, -4000, h));
+    const c = waterColor(-h);
     return t.now < -1.8 ? mix(c, SEA_ICE, smooth(-1.8, -6, t.now)) : c;
   }
   const warm = t.warm, mean = t.mean;

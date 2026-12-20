@@ -1,50 +1,26 @@
-// River lines for drawing. The simulation knows rivers only as cell-to-cell steps about 150 km
-// long; drawn straight they read as a polyline. Each step is drawn instead as a Catmull-Rom
-// curve through its upstream main stem and its downstream cell (so a river bends smoothly
-// through every cell), and meanders are added on top: sine wiggles, zero at both ends so steps
-// still meet, whose finer octaves appear as the step grows on screen. Deterministic per cell,
-// so the shape does not change between frames.
+// River geometry, shared by drawing and by the terrain.
+//
+// The simulation knows rivers only as steps from cell to cell, about 150 km long. Each step is
+// turned once into a fixed curve: a Catmull-Rom spline through its main upstream cell and the
+// next cell down (so a river bends smoothly through every cell), plus sine meanders that are
+// zero at both ends so steps still meet. The curve is deterministic, so the main thread and
+// every tile worker build the same one from the same simulation.
+//
+// The terrain is then carved along it: within a valley whose width grows with the river,
+// heights are pulled down toward the river bed (sim.bed: the ground, never rising downstream),
+// so at any zoom the river runs in a valley and never over a hill. Near the coast the bed
+// drops below sea level, which opens an estuary.
 
 import { NX } from './plates.js';
 import { RIVER_MIN } from './hydro.js';
 
-export function buildRivers(world) {
-  const { flow, receiver, px, py, ocean, inLake } = world.sim;
-  const n = flow.length;
-  const isRiver = (id) => !ocean[id] && receiver[id] >= 0 && flow[id] >= RIVER_MIN;
-  // Main upstream cell of each river cell: the river tributary carrying the most water.
-  const main = new Int32Array(n).fill(-1);
-  for (let id = 0; id < n; id++) {
-    if (!isRiver(id)) continue;
-    const r = receiver[id];
-    if (main[r] < 0 || flow[id] > flow[main[r]]) main[r] = id;
-  }
-  // Point of cell m, unwrapped to sit next to x.
-  const near = (m, x) => {
-    let mx = px[m];
-    if (mx - x > NX / 2) mx -= NX; else if (x - mx > NX / 2) mx += NX;
-    return [mx, py[m]];
-  };
-  const out = [];
-  for (let id = 0; id < n; id++) {
-    if (!isRiver(id)) continue;
-    const r = receiver[id];
-    if (inLake[id] && inLake[r]) continue; // under open water
-    const a = [px[id], py[id]];
-    let b = near(r, a[0]);
-    // A mouth ends at the sea cell's point, which the finer coastline may put on land: run it
-    // on a little so it reaches the water at any zoom.
-    if (ocean[r]) b = [b[0] + (b[0] - a[0]) * 0.5, b[1] + (b[1] - a[1]) * 0.5];
-    const p0 = main[id] >= 0 ? near(main[id], a[0]) : [2 * a[0] - b[0], 2 * a[1] - b[1]];
-    const p3 = isRiver(r) && !ocean[receiver[r]] ? near(receiver[r], a[0]) : [2 * b[0] - a[0], 2 * b[1] - a[1]];
-    const width = Math.min(4.5, 0.7 + 0.9 * Math.log2(flow[id] / RIVER_MIN));
-    // Phases from the cell id (cheap integer hash).
-    let h = (id * 2654435761) >>> 0;
-    const ph = [];
-    for (let k = 0; k < 4; k++) { h = (h ^ (h >>> 15)) * 2246822519 >>> 0; ph.push((h / 4294967296) * Math.PI * 2); }
-    out.push({ p0, a, b, p3, width, ph, len: Math.hypot(b[0] - a[0], b[1] - a[1]) });
-  }
-  return out;
+const SAMPLES = 64;                    // points per cell step
+const AMP = [0.16, 0.08, 0.04, 0.02];  // meander size per octave, share of the step length
+const GRID = 8;                        // spatial index buckets per map unit
+
+// Water depth of a river in metres from its discharge (hydraulic geometry, d ~ 0.27 Q^0.39).
+export function riverDepth(q) {
+  return 0.27 * Math.pow(q, 0.39);
 }
 
 function catmull(p0, p1, p2, p3, t) {
@@ -55,41 +31,149 @@ function catmull(p0, p1, p2, p3, t) {
   ];
 }
 
-const AMP = [0.16, 0.08, 0.04, 0.02]; // meander size per octave, as a share of the step
-export function drawRivers(ctx, ox, oy, s, rivers, colour) {
+// Builds world.rivers (one entry per drawn step) and world.carve(x, y, h).
+export function attachRivers(world) {
+  const { flow, receiver, px, py, ocean, inLake, bed } = world.sim;
+  const n = flow.length;
+  const isRiver = (id) => !ocean[id] && receiver[id] >= 0 && flow[id] >= RIVER_MIN;
+  const main = new Int32Array(n).fill(-1); // upstream river cell carrying the most water
+  for (let id = 0; id < n; id++) {
+    if (!isRiver(id)) continue;
+    const r = receiver[id];
+    if (main[r] < 0 || flow[id] > flow[main[r]]) main[r] = id;
+  }
+  const near = (m, x) => {
+    let mx = px[m];
+    if (mx - x > NX / 2) mx -= NX; else if (x - mx > NX / 2) mx += NX;
+    return [mx, py[m]];
+  };
+  const rivers = [];
+  for (let id = 0; id < n; id++) {
+    if (!isRiver(id)) continue;
+    const r = receiver[id];
+    if (inLake[id] && inLake[r]) continue; // under open water
+    const a = [px[id], py[id]];
+    let b = near(r, a[0]);
+    const mouth = !!ocean[r];
+    // The sea cell's point may sit on land under the finer coastline: run on half a step.
+    if (mouth) b = [b[0] + (b[0] - a[0]) * 0.5, b[1] + (b[1] - a[1]) * 0.5];
+    const p0 = main[id] >= 0 ? near(main[id], a[0]) : [2 * a[0] - b[0], 2 * a[1] - b[1]];
+    const p3 = isRiver(r) && !ocean[receiver[r]] ? near(receiver[r], a[0]) : [2 * b[0] - a[0], 2 * b[1] - a[1]];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1e-6;
+    let h = (id * 2654435761) >>> 0;
+    const ph = [];
+    for (let k = 0; k < 4; k++) { h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0; ph.push((h / 4294967296) * Math.PI * 2); }
+    const nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
+    const pts = new Float32Array((SAMPLES + 1) * 2);
+    for (let i = 0; i <= SAMPLES; i++) {
+      const t = i / SAMPLES;
+      const [cx, cy] = catmull(p0, a, b, p3, t);
+      let off = 0;
+      for (let o = 0; o < 4; o++) off += AMP[o] * Math.sin(Math.PI * (1 << o) * t * 2 + ph[o]);
+      off *= len * Math.sin(Math.PI * t);
+      pts[i * 2] = cx + nx * off;
+      pts[i * 2 + 1] = cy + ny * off;
+    }
+    const q = flow[id];
+    const bedA = Math.max(0, bed[id]);
+    const bedB = mouth ? -40 : Math.max(0, bed[r]);
+    rivers.push({
+      pts, len, mouth, flow: q,
+      depth: riverDepth(q),
+      wetA: !!inLake[id], wetB: mouth || !!inLake[r], // an end in open water is cut at the shore
+      width: Math.min(4.5, 0.7 + 0.9 * Math.log2(q / RIVER_MIN)),
+      valley: 0.035 + 0.02 * Math.log2(q / RIVER_MIN), // half-width in map units (~20-80 km)
+      bedA, bedB,
+    });
+  }
+  world.rivers = rivers;
+
+  // Spatial index of the curve pieces, x wrapped.
+  const gc = NX * GRID, gr = Math.ceil((world.sim.rows / (1 << world.sim.level)) * GRID);
+  const buckets = new Map();
+  const add = (key, v) => { let l = buckets.get(key); if (!l) buckets.set(key, (l = [])); l.push(v); };
+  rivers.forEach((rv, ri) => {
+    const reach = rv.valley;
+    for (let i = 0; i < SAMPLES; i++) {
+      const x0 = rv.pts[i * 2], y0 = rv.pts[i * 2 + 1], x1 = rv.pts[i * 2 + 2], y1 = rv.pts[i * 2 + 3];
+      const bx0 = Math.floor((Math.min(x0, x1) - reach) * GRID), bx1 = Math.floor((Math.max(x0, x1) + reach) * GRID);
+      const by0 = Math.max(0, Math.floor((Math.min(y0, y1) - reach) * GRID)), by1 = Math.min(gr - 1, Math.floor((Math.max(y0, y1) + reach) * GRID));
+      for (let by = by0; by <= by1; by++) for (let bx = bx0; bx <= bx1; bx++) add(by * gc + (((bx % gc) + gc) % gc), ri * SAMPLES + i);
+    }
+  });
+
+  world.carve = (x, y, h) => {
+    const bx = ((Math.floor(x * GRID) % gc) + gc) % gc, by = Math.floor(y * GRID);
+    const list = buckets.get(by * gc + bx);
+    if (!list) return h;
+    // The nearest river shapes the ground: its channel sits at the bed, and toward the valley's
+    // edge the ground blends back to the terrain, hills cut down and hollows filled
+    // (a floodplain), so a river never runs over a hill or above the ground beside it.
+    let best = 1, bed = 0;
+    for (const v of list) {
+      const rv = rivers[(v / SAMPLES) | 0], i = v % SAMPLES;
+      const p = rv.pts;
+      let x0 = p[i * 2], x1 = p[i * 2 + 2];
+      // Bring the piece next to x (the map wraps).
+      const sh = Math.round((x - x0) / NX) * NX;
+      x0 += sh; x1 += sh;
+      const y0 = p[i * 2 + 1], y1 = p[i * 2 + 3];
+      const dx = x1 - x0, dy = y1 - y0;
+      const t = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy || 1e-12)));
+      const u = Math.hypot(x - x0 - dx * t, y - y0 - dy * t) / rv.valley;
+      if (u >= best) continue;
+      best = u;
+      bed = rv.bedA + (rv.bedB - rv.bedA) * ((i + t) / SAMPLES);
+    }
+    if (best >= 1) return h;
+    const s = best * best * (3 - 2 * best);
+    const out = bed + (h - bed) * s;
+    return out;
+  };
+}
+
+// Draws the rivers in screen space, coloured by depth through colourOf(depthMetres). A mouth
+// or lake end stops where the shore of the level shown begins (wet(x, y)), cached per level.
+export function drawRivers(ctx, ox, oy, s, rivers, colourOf, level, wet) {
   const dpr = window.devicePixelRatio || 1;
   const W = ctx.canvas.width / dpr, H = ctx.canvas.height / dpr;
   const zoom = Math.min(2.5, Math.max(1, s / 30));
-  const paths = new Map(); // rounded width -> Path2D
+  const paths = new Map(); // "width|colour" -> Path2D
   for (const r of rivers) {
-    const { p0, a, b, p3, ph, len } = r;
-    const x0 = ox + Math.min(a[0], b[0]) * s, x1 = ox + Math.max(a[0], b[0]) * s;
-    const y0 = oy + Math.min(a[1], b[1]) * s, y1 = oy + Math.max(a[1], b[1]) * s;
-    const pad = len * s * 0.4 + 10;
-    if (x1 < -pad || x0 > W + pad || y1 < -pad || y0 > H + pad) continue;
-    const k = Math.round(r.width * zoom * 2) / 2;
-    if (!paths.has(k)) paths.set(k, new Path2D());
-    const p = paths.get(k);
-    const screen = len * s;
-    const steps = Math.max(2, Math.min(96, Math.ceil(screen / 4)));
-    // Octave weights: an octave fades in once its wavelength is 10-20 px on screen.
-    const wgt = AMP.map((amp, o) => {
-      const wave = screen / (1 << o);
-      return amp * Math.min(1, Math.max(0, (wave - 10) / 10));
-    });
-    const nx = -(b[1] - a[1]) / (len || 1), ny = (b[0] - a[0]) / (len || 1);
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const [cx, cy] = catmull(p0, a, b, p3, t);
-      let off = 0;
-      for (let o = 0; o < 4; o++) if (wgt[o]) off += wgt[o] * Math.sin(Math.PI * (1 << o) * t * 2 + ph[o]);
-      off *= len * Math.sin(Math.PI * t);
-      const x = ox + (cx + nx * off) * s, y = oy + (cy + ny * off) * s;
-      if (i) p.lineTo(x, y); else p.moveTo(x, y);
+    const p = r.pts;
+    const ax = ox + p[0] * s, ay = oy + p[1] * s, bx = ox + p[SAMPLES * 2] * s, by = oy + p[SAMPLES * 2 + 1] * s;
+    const pad = r.len * s * 0.4 + 10;
+    if (Math.max(ax, bx) < -pad || Math.min(ax, bx) > W + pad || Math.max(ay, by) < -pad || Math.min(ay, by) > H + pad) continue;
+    // Depth in a few steps so paths batch; the mouth takes the coast's colour.
+    const depth = Math.round(r.depth / 3) * 3;
+    const key = `${Math.round(r.width * zoom * 2) / 2}|${colourOf(depth)}`;
+    if (!paths.has(key)) paths.set(key, new Path2D());
+    const path = paths.get(key);
+    // Ends in the sea or a lake stop at the shore of the level shown (cached per level).
+    let start = 0, end = SAMPLES;
+    if (r.wetA || r.wetB) {
+      r.cut ??= {};
+      let c = r.cut[level];
+      if (!c) {
+        let a = 0, b = SAMPLES;
+        if (r.wetA) while (a < SAMPLES - 1 && wet(p[a * 2], p[a * 2 + 1])) a++;
+        if (r.wetB) { b = a; while (b < SAMPLES && !wet(p[b * 2], p[b * 2 + 1])) b++; b = Math.max(a + 1, b); }
+        c = r.cut[level] = [a, b];
+      }
+      [start, end] = c;
     }
+    // Fewer points when the step is small on screen.
+    const step = Math.max(1, Math.min(16, Math.floor(SAMPLES / Math.max(2, (r.len * s) / 4))));
+    path.moveTo(ox + p[start * 2] * s, oy + p[start * 2 + 1] * s);
+    for (let i = start + step; i < end; i += step) path.lineTo(ox + p[i * 2] * s, oy + p[i * 2 + 1] * s);
+    path.lineTo(ox + p[end * 2] * s, oy + p[end * 2 + 1] * s);
   }
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = colour;
-  for (const [k, p] of paths) { ctx.lineWidth = k; ctx.stroke(p); }
+  for (const [key, path] of paths) {
+    const [w, c] = key.split('|');
+    ctx.lineWidth = Number(w);
+    ctx.strokeStyle = c;
+    ctx.stroke(path);
+  }
 }

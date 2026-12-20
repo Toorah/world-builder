@@ -336,5 +336,6 @@ export function heightAt(world, x, y, L) {
       f *= 2;
     }
   }
-  return h;
+  // River valleys (rivers.js), once the rivers exist.
+  return world.carve ? world.carve(x, y, h) : h;
 }

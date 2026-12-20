@@ -8,8 +8,10 @@ import { simulateElevation, heightAt, simCellAt, ELEVATION_DEFAULTS, isSea } fro
 import { simulateTemperature, temperatureAt, simulateWind, windAt, windFrom, setTimeOfYear } from './climate.js';
 import { simulateRain, rainAt } from './rain.js';
 import { zoneAt, zoneName } from './biomes.js';
-import { simulateHydrology, RIVER_MIN } from './hydro.js';
-import { buildRivers, drawRivers } from './rivers.js';
+import { simulateHydrology, RIVER_MIN, lakeAt } from './hydro.js';
+import { attachRivers, drawRivers } from './rivers.js';
+import { waterColor } from './terrainColor.js';
+import { elevationColor } from './worldRender.js';
 import { simulateCurrents, currentAt } from './ocean.js';
 import { hashString, mulberry32 } from './noise.js';
 import { renderHeightmap } from './render.js';
@@ -348,7 +350,7 @@ function regenerateWorld() {
   simulateCurrents(world);
   simulateRain(world);
   simulateHydrology(world);
-  rivers = buildRivers(world);
+  attachRivers(world);
   setTimeOfYear(world, params.yearTime);
   world.view = params.worldView;
   map = null;
@@ -438,9 +440,12 @@ function flowArrows(ctx, ox, oy, s, sample, full, colour) {
 
 // Rivers (built once per world in rivers.js, drawn in screen space).
 const RIVER_VIEWS = new Set(['elevation', 'terrainNow']);
-let rivers = [];
+const rgb = (c) => `rgb(${c.map(Math.round).join(',')})`;
 function riverLines(ctx, ox, oy, s) {
-  drawRivers(ctx, ox, oy, s, rivers, world.view === 'terrainNow' ? 'rgb(36,78,118)' : 'rgb(80,135,190)');
+  const terrain = world.view === 'terrainNow';
+  const L = shownLevel();
+  drawRivers(ctx, ox, oy, s, world.rivers, (d) => rgb(terrain ? waterColor(d) : elevationColor(-d)), L,
+    (x, y) => isSea(world, x, y, heightAt(world, x, y, L)) || lakeAt(world, x, y) > 0);
 }
 
 function windArrows(ctx, ox, oy, s) {

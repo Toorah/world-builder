@@ -125,7 +125,18 @@ the lowest cells it can keep: a salt lake, with no river below it. Rivers are dr
 cells carrying 400 m³/s or more, width by discharge (`src/rivers.js`): each cell step is a
 Catmull-Rom curve through its main upstream cell and the next cell down, with sine meanders
 (zero at both ends) whose finer octaves fade in as the step grows on screen; mouths run on half
-a step so they reach the finer coastline.
+a step so they reach the finer coastline and are cut where the coast (or a lake shore) of the
+zoom shown begins.
+
+Each river has a bed: the ground (or a lake's surface) along its course, never rising
+downstream and at most 150 m below the filled surface, so a river that breached a rim runs in a
+gorge through it. The fine terrain is shaped along every river: within a valley 20–80 km wide
+(by discharge) the ground blends toward the bed, hills cut down and hollows filled to a
+floodplain, so at any zoom a river runs in its valley, never over a hill. Mouths drop to 40 m
+below sea level (estuary).
+
+Water is coloured by depth on one ramp, sea, lakes and rivers alike (river depth
+0.27·Q^0.39 m), so a river meets the shallow coastal water in the same tone.
 
 ### Terrain, natural colours (`src/terrainColor.js`)
 

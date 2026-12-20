@@ -225,6 +225,18 @@ export function simulateHydrology(world) {
   const inLake = new Uint8Array(n);
   for (const L of lakes) for (const c of L.cells) inLake[c] = 1;
   sim.inLake = inLake; // under a lake's open water, or where a salt lake has dried back
+  // River bed: the water surface a river runs at. It follows the ground (or a lake's surface)
+  // and never rises downstream, so a river runs in a gorge through a rim it breached; but it
+  // sinks at most BREACH_BASE under the filled surface, so a deep hollow upstream does not
+  // drag the whole river below its land. (Both bounds fall downstream, so their max does.)
+  const bed = Float32Array.from(surface);
+  for (let k = count - 1; k >= 0; k--) {
+    const id = order[k], r = receiver[id];
+    bed[id] = Math.max(bed[id], fill[id] - BREACH_BASE);
+    if (r >= 0 && !ocean[r] && bed[id] < bed[r]) bed[r] = bed[id];
+  }
+  sim.bed = bed;
+  sim.fill = fill;
   sim.flow = flow;
   sim.receiver = receiver;
   sim.lakeType = lakeType;

@@ -5,12 +5,12 @@ import {
   NY, MAX_LEVEL, TILE, TILE_UNITS0, U32, hash, plateAt, cellHit, nearestCell,
   BOUNDARY_COLORS, plateColor,
 } from './plates.js';
-import { heightAt, simCellAt, SIM_LEVEL, isSea } from './elevation.js';
+import { heightAt, simCellAt, simFieldAt, SIM_LEVEL, isSea } from './elevation.js';
 import { temperatureAt, temperatureColor } from './climate.js';
 import { rainAt, rainColor } from './rain.js';
 import { zoneAt, zoneColor } from './biomes.js';
 import { lakeAt } from './hydro.js';
-import { terrainColor, LAKE_FRESH, SALT_FLAT } from './terrainColor.js';
+import { terrainColor, waterColor, SALT_FLAT } from './terrainColor.js';
 
 function lerp(a, b, t) { return a + (b - a) * t; }
 
@@ -80,7 +80,8 @@ export function renderTile(world, z, tx, ty) {
             col = [g * 0.45 + e[0] * 0.25, g * 0.45 + e[1] * 0.25, g * 0.45 + e[2] * 0.25 + 10];
           } else if (field === 'terrain') {
             lake = sea ? 0 : lakeAt(world, cx, cy);
-            col = lake === 1 ? LAKE_FRESH : lake === 2 ? SALT_FLAT : terrainColor(world, cx, cy, L, h, sea);
+            col = lake === 1 ? waterColor(simFieldAt(world.sim, world.sim.lakeDepth, cx, cy))
+              : lake === 2 ? SALT_FLAT : terrainColor(world, cx, cy, L, h, sea);
           } else if (field === 'zones') {
             col = sea ? elevationColor(h).map((v) => v * 0.55 + 25) : zoneColor(zoneAt(world, cx, cy, L, h));
           } else if (field === 'rain') {
@@ -93,7 +94,7 @@ export function renderTile(world, z, tx, ty) {
           } else {
             col = elevationColor(sea ? h : Math.max(0, h));
             lake = sea ? 0 : lakeAt(world, cx, cy);
-            if (lake) col = lake === 2 ? [205, 215, 205] : [80, 135, 190];
+            if (lake) col = lake === 2 ? [205, 215, 205] : elevationColor(-simFieldAt(world.sim, world.sim.lakeDepth, cx, cy));
           }
           const f = sea || lake ? 1 : 0.72 + 0.45 * lit;
           shade.set(id, [col[0] * f, col[1] * f, col[2] * f]);
