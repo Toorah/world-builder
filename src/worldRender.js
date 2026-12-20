@@ -8,6 +8,7 @@ import {
 import { heightAt, simCellAt, SIM_LEVEL } from './elevation.js';
 import { temperatureAt, temperatureColor } from './climate.js';
 import { rainAt, rainColor } from './rain.js';
+import { zoneAt, zoneColor } from './biomes.js';
 
 function lerp(a, b, t) { return a + (b - a) * t; }
 
@@ -35,7 +36,7 @@ export function renderTile(world, z, tx, ty) {
   // Views drawn from elevation cells: relief, or a climate field with the relief shading on top.
   const field = {
     temp: 'mean', tempWarm: 'warm', tempCold: 'cold', tempNow: 'now',
-    wind: 'wind', windNow: 'wind', currents: 'wind', rain: 'rain', rainNow: 'rain',
+    wind: 'wind', windNow: 'wind', currents: 'wind', rain: 'rain', rainNow: 'rain', zones: 'zones',
   }[world.view];
   const elevation = world.view === 'elevation' || !!field;
   const plate = new Uint16Array(n * n);
@@ -74,6 +75,8 @@ export function renderTile(world, z, tx, ty) {
             // Relief in muted colour, so the arrows drawn over it carry the wind.
             const e = elevationColor(h), g = (e[0] + e[1] + e[2]) / 3;
             col = [g * 0.45 + e[0] * 0.25, g * 0.45 + e[1] * 0.25, g * 0.45 + e[2] * 0.25 + 10];
+          } else if (field === 'zones') {
+            col = h < 0 ? elevationColor(h).map((v) => v * 0.55 + 25) : zoneColor(zoneAt(world, cx, cy, L, h));
           } else if (field === 'rain') {
             col = rainColor(rainAt(world, cx, cy, world.view === 'rainNow' ? 'time' : 'year'));
             if (h < 0) col = [col[0] * 0.5 + 30, col[1] * 0.5 + 42, col[2] * 0.5 + 60];

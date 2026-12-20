@@ -102,6 +102,14 @@ where it descends, plus any excess over saturation. About half the rain over lan
 again (recycling), so interiors are not bone dry. Rain shadow follows from the windward slope
 taking the water. Scaled so the planet's mean is 1000 mm a year.
 
+### Climate zones (`src/biomes.js`)
+
+Köppen-Geiger classification with the thresholds of Peel, Finlayson and McMahon (2007), using
+the warmest/coldest month, the yearly mean and the rain of the two half-years (the driest month
+is the drier half's rate). Standard Köppen colours; tap for the code, its name, the temperature
+range and the yearly rain. Known bias: the naive rectangle gives polar rows the same width as
+the equator, so ice cap and tundra cover far more of the map than of a real planet's area.
+
 ### Time of year
 
 The **Time of year** slider (0 = 1 January) blends the two half-year states by a seasonal

@@ -7,6 +7,7 @@ import { TileLayer } from './tiles.js';
 import { simulateElevation, heightAt, simCellAt, ELEVATION_DEFAULTS } from './elevation.js';
 import { simulateTemperature, temperatureAt, simulateWind, windAt, windFrom, setTimeOfYear } from './climate.js';
 import { simulateRain, rainAt } from './rain.js';
+import { zoneAt, zoneName } from './biomes.js';
 import { simulateCurrents, currentAt } from './ocean.js';
 import { hashString, mulberry32 } from './noise.js';
 import { renderHeightmap } from './render.js';
@@ -408,7 +409,11 @@ function showInfo() {
     const crust = world.sim.crust[simCellAt(world, marker.x, marker.y)] ? 'continental' : 'oceanic';
     const t = temperatureAt(world, marker.x, marker.y, L, h);
     const c = (v) => `${Math.round(v)}°`;
-    if (world.view === 'rain') {
+    if (world.view === 'zones') {
+      const z = h >= 0 ? zoneAt(world, marker.x, marker.y, L, h) : null;
+      $('info').textContent = z ? `${where} · ${z} ${zoneName(z)} · ${c(t.cold)} to ${c(t.warm)} C · ${Math.round(rainAt(world, marker.x, marker.y))} mm`
+        : `${where} · sea`;
+    } else if (world.view === 'rain') {
       $('info').textContent = `${where} · rain ${Math.round(rainAt(world, marker.x, marker.y))} mm a year`;
     } else if (world.view === 'rainNow') {
       $('info').textContent = `${where} · rain ${Math.round(rainAt(world, marker.x, marker.y, 'time') / 12)} mm a month around ${dateOf(params.yearTime)}`;
