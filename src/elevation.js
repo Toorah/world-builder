@@ -5,12 +5,14 @@
 // finer than the simulation, so zooming sharpens coasts and hills while the large-scale shape
 // stays put.
 
-import { NX, NY, cellPoint, plateAt } from './plates.js';
+import { NX, NY, cellPoint, plateAt, nearestCell } from './plates.js';
 import { makeSimplex2, mulberry32 } from './noise.js';
 
 export const SIM_LEVEL = 2;
 
 export const ELEVATION_DEFAULTS = {
+  continental: 0.4,  // share of the map with continental crust (land and shelves)
+  landmasses: 5,     // how many landmasses that crust is grown from
   seaLevel: 0,       // metres; raises or lowers the sea over the same terrain
   mountainHeight: 1, // multiplier for everything built at converging borders
 };
@@ -48,6 +50,46 @@ function wrapFbm(noise, x, y, f, octaves, gain = 0.5) {
 }
 
 const bell = (x) => Math.exp(-x * x);
+
+function hash01(a, b, seed) {
+  let h = seed ^ Math.imul(a, 0x27d4eb2d) ^ Math.imul(b, 0x165667b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+class MinHeap {
+  constructor() { this.a = []; }
+  get size() { return this.a.length; }
+  push(k, v) {
+    const a = this.a;
+    a.push([k, v]);
+    let i = a.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (a[p][0] <= a[i][0]) break;
+      [a[p], a[i]] = [a[i], a[p]];
+      i = p;
+    }
+  }
+  pop() {
+    const a = this.a, top = a[0], last = a.pop();
+    if (a.length) {
+      a[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < a.length && a[l][0] < a[m][0]) m = l;
+        if (r < a.length && a[r][0] < a[m][0]) m = r;
+        if (m === i) break;
+        [a[m], a[i]] = [a[i], a[m]];
+        i = m;
+      }
+    }
+    return top;
+  }
+}
 const smooth = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -71,37 +113,6 @@ export function simulateElevation(world, params = {}) {
     }
   }
 
-  // Multi-source Dijkstra from border cells over the 8-neighbour grid, using point distances.
-  const dist = new Float32Array(n).fill(Infinity);
-  const other = new Int32Array(n).fill(-1);
-  const heap = [];
-  const push = (d, v) => {
-    heap.push([d, v]);
-    let a = heap.length - 1;
-    while (a > 0) {
-      const b = (a - 1) >> 1;
-      if (heap[b][0] <= heap[a][0]) break;
-      [heap[a], heap[b]] = [heap[b], heap[a]];
-      a = b;
-    }
-  };
-  const pop = () => {
-    const top = heap[0], last = heap.pop();
-    if (heap.length) {
-      heap[0] = last;
-      let a = 0;
-      for (;;) {
-        const l = 2 * a + 1, r = l + 1;
-        let m = a;
-        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
-        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
-        if (m === a) break;
-        [heap[a], heap[m]] = [heap[m], heap[a]];
-        a = m;
-      }
-    }
-    return top;
-  };
   const d2 = (a, b) => {
     let dx = Math.abs(px[a] - px[b]);
     if (dx > NX / 2) dx = NX - dx;
@@ -119,70 +130,133 @@ export function simulateElevation(world, params = {}) {
       }
     }
   };
+  // Multi-source Dijkstra over the 8-neighbour grid with point distances. sources: [d, id,
+  // origin]; `allow(from, to)` limits where it spreads. Returns distance and, per cell, the
+  // origin of the source that reached it.
+  const spread = (sources, allow, cost = d2) => {
+    const dist = new Float32Array(n).fill(Infinity);
+    const origin = new Int32Array(n).fill(-1);
+    const heap = new MinHeap();
+    for (const [d, id, o] of sources) {
+      if (d < dist[id]) { dist[id] = d; origin[id] = o; heap.push(d, id); }
+    }
+    while (heap.size) {
+      const [d, id] = heap.pop();
+      if (d > dist[id]) continue;
+      neighbours(id, (m) => {
+        if (!allow(id, m)) return;
+        const nd = d + cost(id, m);
+        if (nd < dist[m]) { dist[m] = nd; origin[m] = origin[id]; heap.push(nd, m); }
+      });
+    }
+    return { dist, origin };
+  };
+
+  // Continental crust: landmasses grown from random cells, independent of the plates, until
+  // they cover the requested share. Random edge costs make the outlines irregular.
+  const rand = mulberry32(world.seed ^ 0x6a09e667);
+  const crust = new Uint8Array(n);
+  {
+    const masses = Math.max(1, p.landmasses | 0);
+    const heap = new MinHeap();
+    const weight = [];
+    for (let m = 0; m < masses; m++) {
+      weight.push(0.6 + rand() * 0.9);
+      heap.push(0, Math.floor(rand() * n) * 64 + m);
+    }
+    const target = Math.round(n * p.continental);
+    const done = new Uint8Array(n);
+    let count = 0;
+    while (heap.size && count < target) {
+      const [c, v] = heap.pop();
+      const id = Math.floor(v / 64), m = v % 64;
+      if (done[id]) continue;
+      done[id] = 1;
+      crust[id] = 1;
+      count++;
+      neighbours(id, (q) => {
+        if (done[q]) return;
+        const r = hash01(Math.min(id, q), Math.max(id, q), world.seed);
+        heap.push(c + (d2(id, q) * (0.4 + 1.6 * r * r)) / weight[m], q * 64 + m);
+      });
+    }
+  }
+  for (const pl of world.plates) pl.crustCells = 0;
+  for (let id = 0; id < n; id++) if (crust[id]) world.plates[plate[id]].crustCells++;
+
+  // Distance to the nearest plate border, remembering the cell just across it.
+  const borderSrc = [];
   for (let id = 0; id < n; id++) {
-    neighbours(id, (m) => {
-      if (plate[m] !== plate[id]) {
-        const d = d2(id, m) / 2;
-        if (d < dist[id]) { dist[id] = d; other[id] = plate[m]; }
-      }
-    });
-    if (other[id] >= 0) push(dist[id], id);
+    neighbours(id, (m) => { if (plate[m] !== plate[id]) borderSrc.push([d2(id, m) / 2, id, m]); });
   }
-  while (heap.length) {
-    const [d, id] = pop();
-    if (d > dist[id]) continue;
-    neighbours(id, (m) => {
-      if (plate[m] !== plate[id]) return; // distances stay inside the plate
-      const nd = d + d2(id, m);
-      if (nd < dist[m]) { dist[m] = nd; other[m] = other[id]; push(nd, m); }
-    });
+  const border = spread(borderSrc, (a, b) => plate[a] === plate[b]);
+  // Distance to the edge of the crust type (coastlines-to-be and shelves).
+  const crustSrc = [];
+  for (let id = 0; id < n; id++) {
+    neighbours(id, (m) => { if (crust[m] !== crust[id]) crustSrc.push([d2(id, m) / 2, id, m]); });
   }
+  const edge = spread(crustSrc, (a, b) => crust[a] === crust[b]);
+  // Age of the ocean floor ~ distance from a spreading border, through oceanic crust.
+  const ridgeSrc = [];
+  for (let id = 0; id < n; id++) {
+    const m = border.origin[id];
+    if (crust[id] || m < 0 || border.dist[id] > 0.3) continue;
+    if (world.btype[plate[id] * world.count + plate[m]] === 2) ridgeSrc.push([border.dist[id], id, id]);
+  }
+  const ridge = spread(ridgeSrc, (a, b) => !crust[b]);
 
   // Elevation rules.
   const noise = noiseFor(world.seed);
   const height = new Float32Array(n);
   const M = p.mountainHeight;
   for (let id = 0; id < n; id++) {
-    const A = world.plates[plate[id]];
-    const q = other[id];
-    const d = dist[id];
     const x = px[id], y = py[id];
-    const contA = A.continental;
+    const contA = crust[id] === 1;
+    const dc = edge.dist[id];
     let h;
-    if (q < 0) {
-      h = contA ? 300 : -4200; // a plate with no border (only with very few plates)
+    if (contA) {
+      // Land, sloping down to a shelf at the crust edge.
+      h = -150 + 450 * smooth(0, 1.4, dc);
     } else {
-      const B = world.plates[q];
-      const contB = B.continental;
-      const type = world.btype[A.id * world.count + q]; // 1 converging, 2 spreading, 3 sliding
-      if (contA) {
-        // Continents sink towards a shelf at a passive (non-converging) edge with ocean.
-        h = !contB && type !== 1 ? -150 + 450 * smooth(0, 1.4, d) : 300;
-      } else {
-        // Ocean floor rises towards a neighbouring continent's shelf.
-        h = contB && type !== 1 ? -4300 + 3300 * (1 - smooth(0, 1.6, d)) : -4300;
-      }
+      // Ocean floor: shallow at spreading ridges, deeper as it ages; rises to a shelf near land.
+      const age = smooth(0, 9, ridge.dist[id]);
+      h = -2500 - 2300 * age;
+      h = -200 + (h + 200) * smooth(0, 1.6, dc);
+    }
+    const m = border.origin[id];
+    if (m >= 0) {
+      const d = border.dist[id];
+      const A = plate[id], B = plate[m];
+      const contB = crust[m] === 1;
+      const type = world.btype[A * world.count + B]; // 1 converging, 2 spreading, 3 sliding
       if (type === 1) {
-        if (contA && contB) h += M * 4000 * bell(d / 1.6);                 // collision range
-        else if (contA) h += M * 2800 * bell((d - 0.7) / 0.9);             // coastal range
-        else if (contB) h -= 3500 * bell(d / 0.5);                         // trench
-        else if (A.id > B.id) h += M * 3800 * bell((d - 0.7) / 0.45);      // island arc
-        else h -= 3500 * bell(d / 0.5);                                    // trench
+        if (contA && contB) h += M * 4000 * bell(d / 1.6);            // collision range
+        else if (contA) h += M * 2800 * bell((d - 0.7) / 0.9);        // coastal range
+        else if (contB) h -= 3500 * bell(d / 0.5);                    // trench
+        else if (A > B) h += M * 3800 * bell((d - 0.7) / 0.45);       // island arc
+        else h -= 3500 * bell(d / 0.5);                               // trench
       } else if (type === 2) {
-        if (!contA && !contB) h += 2200 * bell(d / 0.9);                   // mid-ocean ridge
-        else if (contA) h -= 1600 * bell(d / 0.7);                         // rift valley
+        if (!contA && !contB) h += 700 * bell(d / 0.4);               // ridge crest
+        else if (contA) h -= 1600 * bell(d / 0.7);                    // rift valley
       } else {
-        h += 700 * bell(d / 0.5) * wrapNoise(noise, x, y, 1.5);            // transform: broken relief
+        h += 700 * bell(d / 0.5) * wrapNoise(noise, x, y, 1.5);       // transform: broken relief
       }
     }
-    // Large-scale variation: inland seas, islands, plateaus. Stronger on continents.
-    h += (contA ? 650 : 500) * wrapFbm(noise, x, y, 0.18, 3);
+    // Large-scale variation: inland seas, islands, plateaus. Stronger on land.
+    h += (contA ? 650 : 400) * wrapFbm(noise, x, y, 0.18, 3);
     if (contA) h += 250 * wrapFbm(noise, x + 31, y + 17, 0.7, 2);
     height[id] = h - p.seaLevel;
   }
 
-  world.sim = { level: k, cols, rows, px, py, plate, dist, other, height };
+  world.sim = { level: k, cols, rows, px, py, plate, crust, height };
   return world.sim;
+}
+
+// Crust at (x, y): 1 continental, 0 oceanic (from the nearest simulation cell).
+export function simCellAt(world, x, y) {
+  const sim = world.sim;
+  const c = nearestCell(x, y, sim.level, world.seed);
+  return c.j * sim.cols + c.i;
 }
 
 // --- any point, any level -----------------------------------------------------------------

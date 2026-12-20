@@ -4,22 +4,43 @@ import {
   NX, NY, MAX_LEVEL, TILE, TILE_UNITS0,
 } from './plates.js';
 import { TileLayer } from './tiles.js';
-import { simulateElevation, heightAt } from './elevation.js';
+import { simulateElevation, heightAt, simCellAt, ELEVATION_DEFAULTS } from './elevation.js';
+import { hashString, mulberry32 } from './noise.js';
 import { renderHeightmap } from './render.js';
 import { MapView } from './view.js';
 
 // kind: 'world' = whole-planet plate map (wraps left-right), 'region' = block heightmap.
 const DEFAULTS = {
   kind: 'world', worldView: 'elevation', worldSea: 0, mountainHeight: 1,
-  ...TERRAIN_DEFAULTS, ...PLATE_DEFAULTS,
+  ...TERRAIN_DEFAULTS, ...PLATE_DEFAULTS, continental: ELEVATION_DEFAULTS.continental,
+  landmasses: ELEVATION_DEFAULTS.landmasses,
 };
+
+// Ranges a seed picks slider values from (the rest keep their values).
+const SEEDED = {
+  plates: [8, 24, 1], continental: [0.25, 0.5, 0.05], landmasses: [2, 9, 1],
+  sizeVariation: [0.2, 0.9, 0.05], plateRoughness: [0.3, 0.9, 0.05], mountainHeight: [0.7, 1.4, 0.05],
+  water: [0.2, 0.45, 0.01], mountains: [0.2, 1.1, 0.05], scale: [400, 1100, 10], warp: [0.3, 1, 0.05],
+};
+
+function applySeedToSliders() {
+  const rand = mulberry32(hashString(`${params.seed}#sliders`));
+  for (const [k, [lo, hi, step]] of Object.entries(SEEDED)) {
+    params[k] = Number((lo + Math.round((rand() * (hi - lo)) / step) * step).toFixed(4));
+  }
+  for (const el of document.querySelectorAll('[data-param]')) {
+    el.value = params[el.dataset.param];
+    el.dispatchEvent(new Event('input'));
+  }
+}
 
 const $ = (id) => document.getElementById(id);
 
 // Slider definitions: id, label, min, max, step, format, map kind.
 const SLIDERS = [
   ['plates', 'Plates', 3, 40, 1, (v) => String(v), 'world'],
-  ['continental', 'Continental plates', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, 'world'],
+  ['continental', 'Continental crust', 0.05, 0.9, 0.05, (v) => `${Math.round(v * 100)}%`, 'world'],
+  ['landmasses', 'Landmasses', 1, 12, 1, (v) => String(v), 'world'],
   ['sizeVariation', 'Size variation', 0, 1, 0.05, (v) => v.toFixed(2), 'world'],
   ['plateRoughness', 'Border roughness', 0, 1.5, 0.05, (v) => v.toFixed(2), 'world'],
   ['worldSea', 'Sea level', -2000, 2000, 50, (v) => `${v > 0 ? '+' : ''}${v} m`, 'world'],
@@ -109,11 +130,13 @@ function buildControls() {
   $('seed').value = params.seed;
   $('seed').addEventListener('change', () => {
     params.seed = $('seed').value.trim() || 'seed';
+    applySeedToSliders();
     regenerate();
   });
   $('dice').addEventListener('click', () => {
     params.seed = Math.random().toString(36).slice(2, 8);
     $('seed').value = params.seed;
+    applySeedToSliders();
     regenerate();
   });
   $('kind').value = params.kind;
@@ -231,7 +254,10 @@ function regenerateWorld() {
   const t0 = performance.now();
   const keepView = mapParams && mapParams.kind === 'world';
   world = generateWorld(params);
-  simulateElevation(world, { seaLevel: params.worldSea, mountainHeight: params.mountainHeight });
+  simulateElevation(world, {
+    seaLevel: params.worldSea, mountainHeight: params.mountainHeight,
+    continental: params.continental, landmasses: params.landmasses,
+  });
   world.view = params.worldView;
   map = null;
   mapParams = { ...params };
@@ -293,7 +319,8 @@ function showInfo() {
     const pl = plates[plateAt(world, marker.x, marker.y, L)];
     const h = Math.round(heightAt(world, marker.x, marker.y, L));
     const where = h < 0 ? `${-h} m deep` : `${h} m`;
-    $('info').textContent = `${where} · plate ${pl.id + 1}, ${pl.continental ? 'continental' : 'oceanic'} · cell L${L}`;
+    const crust = world.sim.crust[simCellAt(world, marker.x, marker.y)] ? 'continental' : 'oceanic';
+    $('info').textContent = `${where} · plate ${pl.id + 1}, ${crust} crust · cell L${L}`;
     return;
   }
   if (!map) return;

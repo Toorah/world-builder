@@ -4,7 +4,7 @@ A browser tool for planning Minecraft worlds on a phone or tablet: generate terr
 heightmap, then (later) pick town sites and grow towns on it. Companion to
 [mc-tools](https://github.com/Toorah/mc-tools).
 
-Static site, no build step: plain ES modules, served by GitHub Pages from `main`.
+Static site, no build step: plain ES modules. Used through a Claude artifact preview; there is no GitHub Pages build.
 
 ## Run locally
 
@@ -35,10 +35,13 @@ plate and the cell under your finger.
 ### Elevation (`src/elevation.js`)
 
 Simulated on a fixed level (`SIM_LEVEL` = 2: 256 x 128 cells), the level that later climate
-simulations will share. Each simulation cell gets its distance to the nearest plate border and
-the plate across it (multi-source Dijkstra), then metres from rules: continental plates sit
-just above sea level and sink to a shelf at passive margins, oceanic floor is ~4 km deep and
-rises to a neighbouring continent's shelf; converging borders build collision ranges
+simulations will share. Continental crust is grown from a few random landmass seeds up to the
+requested share, independently of the plates, so continents can straddle plate borders. Each
+simulation cell gets its distance to the nearest plate border and the cell across it, its
+distance to the crust edge, and (oceanic only) its distance from a spreading border as a
+stand-in for crust age (multi-source Dijkstra). Then metres from rules: land sits just above
+sea level and slopes to a shelf at the crust edge; the ocean floor is ~2.5 km deep at ridges
+and deepens to ~4.8 km with age, rising to the shelf near land; converging borders build collision ranges
 (continent-continent), coastal ranges plus a trench (ocean under continent) or an island arc
 plus a trench (ocean-ocean); spreading borders make mid-ocean ridges or rift valleys; sliding
 borders get broken relief. Wrapping noise adds inland seas, islands and plateaus.

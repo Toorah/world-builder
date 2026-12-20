@@ -5,7 +5,7 @@ import {
   NY, MAX_LEVEL, TILE, TILE_UNITS0, U32, hash, plateAt, cellHit, nearestCell,
   BOUNDARY_COLORS, plateColor,
 } from './plates.js';
-import { heightAt } from './elevation.js';
+import { heightAt, simCellAt, SIM_LEVEL } from './elevation.js';
 
 function lerp(a, b, t) { return a + (b - a) * t; }
 
@@ -33,6 +33,7 @@ export function renderTile(world, z, tx, ty) {
   const elevation = world.view === 'elevation';
   const plate = new Uint16Array(n * n);
   const cell = new Float64Array(n * n);
+  const crust = new Uint8Array(n * n);
   const shade = new Map(); // cell id -> [r, g, b] for the elevation view
   const s = 1 / (1 << L);
   for (let v = 0; v < n; v++) {
@@ -50,28 +51,32 @@ export function renderTile(world, z, tx, ty) {
           // Height at the cell's point, lit by the slope across the cell.
           const cx = c.x, cy = c.y;
           const h = heightAt(world, cx, cy, L);
-          const e = s * 0.5;
+          // Slope over at most a simulation cell, so zoomed-out cells are lit by the smooth
+          // large-scale shape rather than by whatever noise their wide span happens to cross.
+          const e = Math.min(s, 1 / (1 << SIM_LEVEL)) * 0.5;
           const hx = heightAt(world, cx + e, cy, L) - heightAt(world, cx - e, cy, L);
           const hy = heightAt(world, cx, cy + e, L) - heightAt(world, cx, cy - e, L);
           // Slope in metres per metre needs a map scale; use an exaggerated nominal one so
           // relief reads at every zoom (a cell's relief is drawn as if the cell were ~1 km wide
           // at the simulation level, scaled down with the cell).
-          const k = 1 / (2 * e * 40000);
+          const k = 1 / (2 * e * 60000);
           const gx = h < 0 ? 0 : hx * k, gy = h < 0 ? 0 : hy * k;
           const lit = Math.max(0, (gx * 0.6 + gy * 0.6 + 0.6) / Math.sqrt(gx * gx + gy * gy + 1));
           const col = elevationColor(h);
-          const f = h < 0 ? 1 : 0.55 + 0.75 * lit;
+          const f = h < 0 ? 1 : 0.72 + 0.45 * lit;
           shade.set(id, [col[0] * f, col[1] * f, col[2] * f]);
         }
       } else {
         plate[i] = plateAt(world, x, y, L);
         id = cellHit.j * 1e7 + cellHit.i;
+        crust[i] = world.sim.crust[simCellAt(world, x, y)];
       }
       cell[i] = id;
     }
   }
 
-  const colors = world.plates.map(plateColor);
+  const land = world.plates.map((pl) => plateColor(pl, false));
+  const sea = world.plates.map((pl) => plateColor(pl, true));
   const px = new Uint8ClampedArray(TILE * TILE * 4);
   const other = (a, b) => (b !== a && b !== 0xffff ? b : -1);
   for (let v = 0; v < TILE; v++) {
@@ -100,7 +105,7 @@ export function renderTile(world, z, tx, ty) {
           // Each cell slightly lighter or darker so cells read; cell edges darker still.
           const tint = 0.93 + 0.14 * (hash(ci % 1e7, Math.floor(ci / 1e7), L, 7) * U32);
           const e = edge ? 0.82 : 1;
-          const base = colors[a];
+          const base = crust[i] ? land[a] : sea[a];
           px[o] = base[0] * tint * e; px[o + 1] = base[1] * tint * e; px[o + 2] = base[2] * tint * e;
         }
       }

@@ -20,7 +20,6 @@ export const MAX_LEVEL = 12;
 
 export const PLATE_DEFAULTS = {
   plates: 14,          // number of plates
-  continental: 0.4,    // share of plates that are continental
   plateRoughness: 0.5, // how irregular plate borders are, at every level
   sizeVariation: 0.6,  // 0 = similar sizes, 1 = a few giants and many small ones
 };
@@ -148,15 +147,11 @@ export function generateWorld(params) {
       start: c,
       // Growth speed: bigger weight = cheaper to grow = bigger plate.
       weight: Math.max(0.3, 1 + p.sizeVariation * (big ? 0.6 + rand() * 0.9 : -0.5 + rand() * 0.5)),
-      continental: false,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
       area: 0, cx: 0, cy: 0,
     });
   }
-  const order = plates.map((pl) => pl.id).sort(() => rand() - 0.5);
-  const nCont = Math.round(count * p.continental);
-  for (let i = 0; i < nCont; i++) plates[order[i]].continental = true;
 
   // Dijkstra flood fill from every plate's start cell at once. Random per-edge costs make
   // the borders irregular; plate weight makes some plates outgrow others.
@@ -220,9 +215,15 @@ export function generateWorld(params) {
 export const BOUNDARY_COLORS = [null, [230, 60, 50], [70, 150, 255], [250, 210, 60]];
 export const BOUNDARY_NAMES = ['', 'converging', 'spreading', 'sliding past'];
 
-export function plateColor(pl) {
-  const k = ((pl.id * 0.618034) % 1) * 0.5 + 0.75;
-  return pl.continental ? [150 * k, 140 * k, 95 * k] : [45 * k, 85 * k, 140 * k];
+// Distinct muted hue per plate; `dark` for oceanic crust.
+export function plateColor(pl, dark) {
+  const hue = (pl.id * 137.508) % 360;
+  const l = dark ? 0.36 : 0.6, sat = 0.38;
+  const f = (n) => {
+    const k = (n + hue / 30) % 12;
+    return 255 * (l - sat * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+  };
+  return [f(0), f(8), f(4)];
 }
 
 export const TILE = 256;       // tile size in pixels
