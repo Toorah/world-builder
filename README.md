@@ -91,6 +91,24 @@ Heat: poleward flow is warmer than the water around it, equatorward flow colder 
 temperature gradient with latitude). The anomaly is spread over nearby sea, fades inland over
 roughly one simulation cell, and is added to the temperature. Arrows: red warm, blue cold.
 
+### Rainfall (`src/rain.js`)
+
+Moisture per simulation cell, stepped to a steady state for each half of the year:
+evaporation from the sea up to what the air holds (steeply more over warm water, less over
+ice), a little from land; carried by that season's wind (donor-cell upwind steps plus mixing);
+rained out at a base rate, more where winds converge (tropical rain belt), less where they
+diverge (subtropical deserts), much more where wind climbs a slope (smoothed heights) and less
+where it descends, plus any excess over saturation. About half the rain over land evaporates
+again (recycling), so interiors are not bone dry. Rain shadow follows from the windward slope
+taking the water. Scaled so the planet's mean is 1000 mm a year.
+
+### Time of year
+
+The **Time of year** slider (0 = 1 January) blends the two half-year states by a seasonal
+factor that peaks in mid July / mid January (temperatures lag the solstice by about a month).
+It reruns nothing: the "at time of year" views (temperature, wind, rainfall) just redraw.
+Currents stay yearly.
+
 ## Terrain pipeline (`src/terrain.js`)
 
 One cell = one block; the output is surface Y per block.

@@ -5,7 +5,8 @@ import {
 } from './plates.js';
 import { TileLayer } from './tiles.js';
 import { simulateElevation, heightAt, simCellAt, ELEVATION_DEFAULTS } from './elevation.js';
-import { simulateTemperature, temperatureAt, simulateWind, windAt, windFrom } from './climate.js';
+import { simulateTemperature, temperatureAt, simulateWind, windAt, windFrom, setTimeOfYear } from './climate.js';
+import { simulateRain, rainAt } from './rain.js';
 import { simulateCurrents, currentAt } from './ocean.js';
 import { hashString, mulberry32 } from './noise.js';
 import { renderHeightmap } from './render.js';
@@ -13,7 +14,7 @@ import { MapView } from './view.js';
 
 // kind: 'world' = whole-planet plate map (wraps left-right), 'region' = block heightmap.
 const DEFAULTS = {
-  kind: 'world', worldView: 'elevation', worldSea: 0, mountainHeight: 1, globalTemp: 0, tempSpread: 1, axialTilt: 23.5, spin: 1,
+  kind: 'world', worldView: 'elevation', worldSea: 0, mountainHeight: 1, globalTemp: 0, tempSpread: 1, axialTilt: 23.5, spin: 1, yearTime: 0,
   ...TERRAIN_DEFAULTS, ...PLATE_DEFAULTS, continental: ELEVATION_DEFAULTS.continental,
   landmasses: ELEVATION_DEFAULTS.landmasses,
 };
@@ -38,8 +39,14 @@ function applySeedToSliders() {
 
 const $ = (id) => document.getElementById(id);
 
+// Normalised time of year (0 = 1 January) as a date, e.g. "15 Jul".
+function dateOf(t) {
+  return new Date(2001, 0, 1 + Math.round(t * 364)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+
 // Slider definitions: id, label, min, max, step, format, map kind.
 const SLIDERS = [
+  ['yearTime', 'Time of year', 0, 1, 1 / 52, dateOf, 'world'], // first: it is moved most
   ['plates', 'Plates', 3, 40, 1, (v) => String(v), 'world'],
   ['continental', 'Continental crust', 0.05, 0.9, 0.05, (v) => `${Math.round(v * 100)}%`, 'world'],
   ['landmasses', 'Landmasses', 1, 12, 1, (v) => String(v), 'world'],
@@ -127,6 +134,7 @@ function buildControls() {
     input.addEventListener('input', () => (out.textContent = fmt(Number(input.value))));
     input.addEventListener('change', () => {
       params[id] = Number(input.value);
+      if (id === 'yearTime') return changeTimeOfYear();
       regenerate();
     });
     input.dataset.param = id;
@@ -165,6 +173,7 @@ function buildControls() {
     paint(true);
   });
   $('fit').addEventListener('click', () => view.fit());
+  if (![...$('worldView').options].some((o) => o.value === params.worldView)) params.worldView = 'elevation';
   $('worldView').value = params.worldView;
   $('worldView').addEventListener('change', () => {
     params.worldView = $('worldView').value;
@@ -197,6 +206,19 @@ function showKind() {
 }
 
 let tileLayer = null;
+
+// Time of year needs no new simulation: the seasonal fields are blended and the views that
+// show "now" are redrawn.
+function changeTimeOfYear() {
+  writeHash();
+  if (!world) return;
+  setTimeOfYear(world, params.yearTime);
+  if (world.view.endsWith('Now')) {
+    tileLayer.setWorld(world);
+    paintWorld(true);
+  }
+  showInfo();
+}
 
 function regenerate() {
   writeHash();
@@ -268,6 +290,8 @@ function regenerateWorld() {
   });
   simulateWind(world);
   simulateCurrents(world);
+  simulateRain(world);
+  setTimeOfYear(world, params.yearTime);
   world.view = params.worldView;
   map = null;
   mapParams = { ...params };
@@ -354,7 +378,7 @@ function flowArrows(ctx, ox, oy, s, sample, full, colour) {
 }
 
 function windArrows(ctx, ox, oy, s) {
-  flowArrows(ctx, ox, oy, s, (x, y) => windAt(world, x, y, world.view), 8, () => 'rgba(255,255,255,0.95)');
+  flowArrows(ctx, ox, oy, s, (x, y) => windAt(world, x, y, world.view === 'windNow' ? 'time' : 'wind'), 8, () => 'rgba(255,255,255,0.95)');
 }
 
 // Ocean currents, red where they carry warm water poleward, blue where cold water flows
@@ -384,13 +408,19 @@ function showInfo() {
     const crust = world.sim.crust[simCellAt(world, marker.x, marker.y)] ? 'continental' : 'oceanic';
     const t = temperatureAt(world, marker.x, marker.y, L, h);
     const c = (v) => `${Math.round(v)}°`;
-    if (world.view === 'currents') {
+    if (world.view === 'rain') {
+      $('info').textContent = `${where} · rain ${Math.round(rainAt(world, marker.x, marker.y))} mm a year`;
+    } else if (world.view === 'rainNow') {
+      $('info').textContent = `${where} · rain ${Math.round(rainAt(world, marker.x, marker.y, 'time') / 12)} mm a month around ${dateOf(params.yearTime)}`;
+    } else if (world.view === 'tempNow') {
+      $('info').textContent = `${where} · ${c(t.now)} C around ${dateOf(params.yearTime)} · mean ${c(t.mean)}`;
+    } else if (world.view === 'currents') {
       const cu = currentAt(world, marker.x, marker.y);
       const heat = Math.abs(cu.heat) < 0.5 ? '' : ` · ${cu.heat > 0 ? 'warm' : 'cold'}, ${cu.heat > 0 ? '+' : ''}${Math.round(cu.heat)}°`;
       $('info').textContent = h >= 0 ? `${where} · land${heat ? `${heat} from the sea` : ''}`
         : `${where} · current ${cu.speed.toFixed(2)} m/s toward ${toward(cu)}${heat}`;
     } else if (world.view.startsWith('wind')) {
-      const w = windAt(world, marker.x, marker.y, world.view);
+      const w = windAt(world, marker.x, marker.y, world.view === 'windNow' ? 'time' : 'wind');
       $('info').textContent = w.speed < 0.3 ? `${where} · calm`
         : `${where} · wind from ${windFrom(w)}, ${w.speed.toFixed(1)} m/s`;
     } else if (world.view.startsWith('temp')) {

@@ -7,6 +7,7 @@ import {
 } from './plates.js';
 import { heightAt, simCellAt, SIM_LEVEL } from './elevation.js';
 import { temperatureAt, temperatureColor } from './climate.js';
+import { rainAt, rainColor } from './rain.js';
 
 function lerp(a, b, t) { return a + (b - a) * t; }
 
@@ -32,7 +33,10 @@ export function renderTile(world, z, tx, ty) {
   const span = TILE_UNITS0 / (1 << z);
   const L = Math.min(z, MAX_LEVEL);
   // Views drawn from elevation cells: relief, or a climate field with the relief shading on top.
-  const field = { temp: 'mean', tempWarm: 'warm', tempCold: 'cold', wind: 'wind', windN: 'wind', windS: 'wind', currents: 'wind' }[world.view];
+  const field = {
+    temp: 'mean', tempWarm: 'warm', tempCold: 'cold', tempNow: 'now',
+    wind: 'wind', windNow: 'wind', currents: 'wind', rain: 'rain', rainNow: 'rain',
+  }[world.view];
   const elevation = world.view === 'elevation' || !!field;
   const plate = new Uint16Array(n * n);
   const cell = new Float64Array(n * n);
@@ -70,6 +74,9 @@ export function renderTile(world, z, tx, ty) {
             // Relief in muted colour, so the arrows drawn over it carry the wind.
             const e = elevationColor(h), g = (e[0] + e[1] + e[2]) / 3;
             col = [g * 0.45 + e[0] * 0.25, g * 0.45 + e[1] * 0.25, g * 0.45 + e[2] * 0.25 + 10];
+          } else if (field === 'rain') {
+            col = rainColor(rainAt(world, cx, cy, world.view === 'rainNow' ? 'time' : 'year'));
+            if (h < 0) col = [col[0] * 0.5 + 30, col[1] * 0.5 + 42, col[2] * 0.5 + 60];
           } else if (field) {
             col = temperatureColor(temperatureAt(world, cx, cy, L, h)[field]);
             // Sea muted towards slate so coastlines read; land keeps the full colour.

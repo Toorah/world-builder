@@ -2,8 +2,11 @@
 //
 // Annual mean: a latitude curve at sea level (warm equator, cold poles), minus a lapse rate
 // with altitude. Seasonal swing (warmest minus coldest month): grows with latitude and with
-// distance from the sea, since water evens temperatures out. No ocean currents or winds yet;
-// those come in later steps and will adjust this.
+// distance from the sea, since water evens temperatures out, and scales with the axial tilt.
+// Warm and cold ocean currents (ocean.js) add their anomaly near the sea.
+//
+// Time of year: every seasonal field is kept for the two solstice halves (northern summer,
+// southern summer); any day blends them by a seasonal factor s from -1 to 1.
 
 import { NY } from './plates.js';
 import { simFieldAt, heightAt } from './elevation.js';
@@ -82,8 +85,39 @@ function meanTemp(sim, lat, h) {
   return sl + sim.globalTemp - LAPSE * Math.max(0, h);
 }
 
-// { mean, warm, cold } in degrees C at (x, y) seen at level L. Sea surface uses sea level.
-const out = { mean: 0, warm: 0, cold: 0 };
+// Seasonal factor for a normalised time of year t (0 = 1 January, 1 = the next): +1 at the
+// height of northern summer (mid July, a month after the solstice, as temperatures lag the sun),
+// -1 at the height of southern summer (mid January).
+export function seasonOf(t) {
+  return -Math.cos(2 * Math.PI * (t - 0.04));
+}
+
+// Temperature of simulation cell id at seasonal factor s (sea surface for sea cells).
+export function cellTemp(sim, id, s) {
+  const lat = latitude(sim.py[id]);
+  return meanTemp(sim, lat, sim.height[id]) + (sim.currentHeat ? sim.currentHeat[id] : 0)
+    + (lat >= 0 ? 1 : -1) * s * sim.swing[id] / 2;
+}
+
+// Sets the time of year: blends the seasonal fields into the 'time' entries that views of
+// "now" read. Cheap; no simulation is rerun.
+export function setTimeOfYear(world, t) {
+  const sim = world.sim;
+  const s = seasonOf(t);
+  sim.season = s;
+  const blend = (year, north, south) => {
+    const r = new Float32Array(year.length);
+    for (let i = 0; i < r.length; i++) r[i] = year[i] + s * (north[i] - south[i]) / 2;
+    return r;
+  };
+  const w = sim.wind;
+  w.time = [blend(w.wind[0], w.windN[0], w.windS[0]), blend(w.wind[1], w.windN[1], w.windS[1])];
+  if (sim.rain) sim.rain.time = blend(sim.rain.year, sim.rain.north, sim.rain.south);
+}
+
+// { mean, warm, cold, now } in degrees C at (x, y) seen at level L; now is at the time of year
+// set by setTimeOfYear. Sea surface uses sea level.
+const out = { mean: 0, warm: 0, cold: 0, now: 0 };
 export function temperatureAt(world, x, y, L, h = heightAt(world, x, y, L)) {
   const sim = world.sim;
   const lat = latitude(Math.min(NY, Math.max(0, y)));
@@ -93,6 +127,7 @@ export function temperatureAt(world, x, y, L, h = heightAt(world, x, y, L)) {
   out.mean = mean;
   out.warm = mean + sw / 2;
   out.cold = mean - sw / 2;
+  out.now = mean + (lat >= 0 ? 1 : -1) * (sim.season || 0) * sw / 2;
   return out;
 }
 
@@ -127,7 +162,6 @@ export function temperatureColor(t) {
 // 3. Land slows wind by friction.
 // 4. Mountains block it: the part blowing up a steep slope is removed, and a few smoothing
 //    passes let the flow find its way round the range.
-export const WIND_SEASONS = { wind: 0, windN: 1, windS: -1 };
 
 export function simulateWind(world) {
   const sim = world.sim;
@@ -256,7 +290,8 @@ function blur(a, cols, rows, r, passes) {
   }
 }
 
-// Wind at (x, y) in m/s, map directions, for 'wind' (yearly), 'windN' or 'windS'. Shared object.
+// Wind at (x, y) in m/s, map directions, for 'wind' (yearly), 'windN', 'windS' or 'time' (the
+// time of year set). Shared object.
 const wind = { x: 0, y: 0, speed: 0 };
 export function windAt(world, x, y, which = 'wind') {
   const f = world.sim.wind[which];
