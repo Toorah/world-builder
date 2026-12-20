@@ -5,7 +5,7 @@ import {
 } from './plates.js';
 import { TileLayer } from './tiles.js';
 import { simulateElevation, heightAt, simCellAt, ELEVATION_DEFAULTS } from './elevation.js';
-import { simulateTemperature, temperatureAt } from './climate.js';
+import { simulateTemperature, temperatureAt, simulateWind, windAt, windFrom } from './climate.js';
 import { hashString, mulberry32 } from './noise.js';
 import { renderHeightmap } from './render.js';
 import { MapView } from './view.js';
@@ -264,6 +264,7 @@ function regenerateWorld() {
   simulateTemperature(world, {
     globalTemp: params.globalTemp, tempSpread: params.tempSpread, seasonality: params.seasonality,
   });
+  simulateWind(world);
   world.view = params.worldView;
   map = null;
   mapParams = { ...params };
@@ -280,7 +281,7 @@ function paintWorld(keepView) {
   document.querySelector('.legend').hidden = world.view !== 'plates';
   view.wrapX = true;
   // Motion arrows at each plate's centre, drawn in screen space so they stay crisp.
-  view.overlay = world.view !== 'plates' ? null : (ctx, ox, oy, s) => {
+  view.overlay = world.view === 'wind' ? windArrows : world.view !== 'plates' ? null : (ctx, ox, oy, s) => {
     ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
     ctx.fillStyle = 'rgba(255,255,255,0.9)';
@@ -308,6 +309,40 @@ function paintWorld(keepView) {
   view.setTiles({ layer: tileLayer, spec: { TILE, TILE_UNITS0, maxZ: MAX_LEVEL } }, NX, NY, keepView);
 }
 
+// Wind arrows on a grid fixed to the map (so they do not swim while panning), spaced about
+// 44 px apart at any zoom; length grows with speed.
+function windArrows(ctx, ox, oy, s) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = ctx.canvas.width / dpr, Hh = ctx.canvas.height / dpr;
+  const step = Math.pow(2, Math.round(Math.log2(44 / s)));
+  const gap = step * s;
+  const x0 = Math.max(0, Math.floor(-ox / s / step)), x1 = Math.min(NX / step, Math.ceil((W - ox) / s / step));
+  const y0 = Math.max(0, Math.floor(-oy / s / step)), y1 = Math.min(NY / step, Math.ceil((Hh - oy) / s / step));
+  ctx.lineCap = 'round';
+  for (const pass of [0, 1]) {
+    ctx.strokeStyle = pass ? 'rgba(255,255,255,0.95)' : 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = pass ? 1.6 : 3.6;
+    ctx.beginPath();
+    for (let gy = y0; gy < y1; gy++) {
+      for (let gx = x0; gx < x1; gx++) {
+        const x = (gx + 0.5) * step, y = (gy + 0.5) * step;
+        const w = windAt(world, x, y);
+        if (w.speed < 0.3) continue;
+        const len = gap * 0.75 * Math.min(1, w.speed / 8);
+        const dx = (w.x / w.speed) * len, dy = (w.y / w.speed) * len;
+        const cx = ox + x * s, cy = oy + y * s;
+        const sx = cx - dx / 2, sy = cy - dy / 2, ex = cx + dx / 2, ey = cy + dy / 2;
+        const a = Math.atan2(dy, dx), hl = Math.min(6, len * 0.4);
+        ctx.moveTo(sx, sy); ctx.lineTo(ex, ey);
+        ctx.moveTo(ex - hl * Math.cos(a - 0.5), ey - hl * Math.sin(a - 0.5));
+        ctx.lineTo(ex, ey);
+        ctx.lineTo(ex - hl * Math.cos(a + 0.5), ey - hl * Math.sin(a + 0.5));
+      }
+    }
+    ctx.stroke();
+  }
+}
+
 // Cell level currently shown, matching the view's tile choice.
 function shownLevel() {
   const dpr = window.devicePixelRatio || 1;
@@ -328,7 +363,11 @@ function showInfo() {
     const crust = world.sim.crust[simCellAt(world, marker.x, marker.y)] ? 'continental' : 'oceanic';
     const t = temperatureAt(world, marker.x, marker.y, L, h);
     const c = (v) => `${Math.round(v)}°`;
-    if (world.view.startsWith('temp')) {
+    if (world.view === 'wind') {
+      const w = windAt(world, marker.x, marker.y);
+      $('info').textContent = w.speed < 0.3 ? `${where} · calm`
+        : `${where} · wind from ${windFrom(w)}, ${w.speed.toFixed(1)} m/s`;
+    } else if (world.view.startsWith('temp')) {
       $('info').textContent = `${where} · mean ${c(t.mean)} C · warmest ${c(t.warm)} · coldest ${c(t.cold)}`;
     } else {
       $('info').textContent = `${where} · ${c(t.mean)} C · plate ${pl.id + 1}, ${crust} crust · L${L}`;

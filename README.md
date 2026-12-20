@@ -60,6 +60,16 @@ month) grows with latitude and with distance from the sea (breadth-first over th
 cells), times the seasons slider. No currents or winds yet; later steps adjust this. Views:
 yearly mean, warmest month, coldest month, with the sea muted so coasts read.
 
+### Wind (`src/climate.js`)
+
+Prevailing surface wind, yearly mean, on the simulation level. Three circulation cells per
+hemisphere give the belts: trade winds from the east toward the equator (0-30°), westerlies
+toward the pole (30-60°), polar easterlies (60-90°), with calm belts in between. Land slows the
+wind by friction. Mountains block it: the part blowing up a steep slope is removed and a few
+smoothing passes let the flow go round the range. Not modelled yet: pressure systems from
+land/sea heating (monsoons, the curved flow round subtropical highs), which need seasons with an
+axial tilt. Shown as arrows over muted relief; tap for direction (where it comes from) and speed.
+
 ## Terrain pipeline (`src/terrain.js`)
 
 One cell = one block; the output is surface Y per block.

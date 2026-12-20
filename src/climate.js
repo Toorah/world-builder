@@ -102,3 +102,93 @@ export function temperatureColor(t) {
   return STOPS[STOPS.length - 1][1];
 }
 
+
+// Prevailing surface wind (yearly mean) on the simulation level, stored as map-direction
+// components in m/s: windX east (+x), windY south (+y, since map y runs north to south).
+//
+// 1. The three circulation cells per hemisphere give the belts: trade winds from the east
+//    toward the equator (0-30), westerlies toward the pole (30-60), polar easterlies (60-90),
+//    with calm belts between them (doldrums, horse latitudes).
+// 2. Land slows wind by friction.
+// 3. Mountains block it: the part of the wind blowing up a steep slope is taken away, and a
+//    few smoothing passes let the flow find its way around the range instead.
+// Not modelled yet: pressure systems from land/sea heating (monsoons need seasons with an
+// axial tilt), and anything above the surface.
+export function simulateWind(world) {
+  const sim = world.sim;
+  const { cols, rows, py, height } = sim;
+  const n = cols * rows;
+  const s = 1 / (1 << sim.level);
+  const wx = new Float32Array(n), wy = new Float32Array(n);
+  for (let id = 0; id < n; id++) {
+    const lat = latitude(py[id]);
+    const t = Math.abs(lat) * Math.PI / 180, hemi = lat >= 0 ? 1 : -1;
+    // Zonal (east +): easterly trades, westerlies, polar easterlies; zero at 30 and 60.
+    let u = t < Math.PI / 6 ? -6 * Math.cos(3 * t) : -Math.sin(6 * t) * (t < Math.PI / 3 ? 8 : 4);
+    // Meridional (north +): toward the equator in the trades and polar easterlies,
+    // toward the pole in the westerlies.
+    const v = -hemi * Math.sin(6 * t) * 2.5;
+    const f = height[id] < 0 ? 1 : 0.7; // friction over land
+    wx[id] = u * f;
+    wy[id] = -v * f;
+  }
+  // Uphill unit direction and blocking strength per cell, from land heights.
+  const gx = new Float32Array(n), gy = new Float32Array(n), block = new Float32Array(n);
+  const H = (i, j) => Math.max(0, height[Math.min(rows - 1, Math.max(0, j)) * cols + ((i + cols) % cols)]);
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const id = j * cols + i;
+      const dx = (H(i + 1, j) - H(i - 1, j)) / 2, dy = (H(i, j + 1) - H(i, j - 1)) / 2;
+      const len = Math.hypot(dx, dy);
+      if (len < 1) continue;
+      gx[id] = dx / len; gy[id] = dy / len;
+      block[id] = Math.min(0.95, len / 1200); // metres of rise per cell
+    }
+  }
+  const deflect = () => {
+    for (let id = 0; id < n; id++) {
+      const d = wx[id] * gx[id] + wy[id] * gy[id];
+      if (d > 0) { wx[id] -= gx[id] * d * block[id]; wy[id] -= gy[id] * d * block[id]; }
+    }
+  };
+  deflect();
+  const ax = new Float32Array(n), ay = new Float32Array(n);
+  for (let pass = 0; pass < 6; pass++) {
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const id = j * cols + i;
+        let sx = wx[id] * 2, sy = wy[id] * 2, c = 2;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const jj = j + dj;
+          if (jj < 0 || jj >= rows) continue;
+          const m = jj * cols + ((i + di + cols) % cols);
+          sx += wx[m]; sy += wy[m]; c++;
+        }
+        ax[id] = sx / c; ay[id] = sy / c;
+      }
+    }
+    wx.set(ax); wy.set(ay);
+    deflect();
+  }
+  sim.windX = wx;
+  sim.windY = wy;
+  return sim;
+}
+
+// Wind at (x, y) in m/s, map directions. Shared object.
+const wind = { x: 0, y: 0, speed: 0 };
+export function windAt(world, x, y) {
+  const sim = world.sim;
+  wind.x = simFieldAt(sim, sim.windX, x, y);
+  wind.y = simFieldAt(sim, sim.windY, x, y);
+  wind.speed = Math.hypot(wind.x, wind.y);
+  return wind;
+}
+
+// Compass name of where the wind comes FROM (the meteorological convention).
+const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+export function windFrom(w) {
+  // Coming from the opposite of where it blows; north is -y.
+  const a = Math.atan2(-w.x, w.y); // angle from north, clockwise, of the source direction
+  return POINTS[(Math.round((a * 180 / Math.PI + 360) / 45)) % 8];
+}
