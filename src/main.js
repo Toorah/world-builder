@@ -12,7 +12,7 @@ import { MapView } from './view.js';
 
 // kind: 'world' = whole-planet plate map (wraps left-right), 'region' = block heightmap.
 const DEFAULTS = {
-  kind: 'world', worldView: 'elevation', worldSea: 0, mountainHeight: 1, globalTemp: 0, tempSpread: 1, seasonality: 1,
+  kind: 'world', worldView: 'elevation', worldSea: 0, mountainHeight: 1, globalTemp: 0, tempSpread: 1, axialTilt: 23.5, spin: 1,
   ...TERRAIN_DEFAULTS, ...PLATE_DEFAULTS, continental: ELEVATION_DEFAULTS.continental,
   landmasses: ELEVATION_DEFAULTS.landmasses,
 };
@@ -48,7 +48,8 @@ const SLIDERS = [
   ['mountainHeight', 'Mountain height', 0, 2, 0.05, (v) => v.toFixed(2), 'world'],
   ['globalTemp', 'Global temperature', -15, 15, 0.5, (v) => `${v > 0 ? '+' : ''}${v} °C`, 'world'],
   ['tempSpread', 'Equator–pole range', 0.3, 2, 0.05, (v) => `${v.toFixed(2)}×`, 'world'],
-  ['seasonality', 'Seasons', 0, 2, 0.05, (v) => `${v.toFixed(2)}×`, 'world'],
+  ['axialTilt', 'Axial tilt (seasons)', 0, 45, 0.5, (v) => `${v}°`, 'world'],
+  ['spin', 'Spin', -1, 1, 2, (v) => (v > 0 ? 'eastward, like Earth' : 'westward'), 'world'],
   ['water', 'Water', 0, 0.8, 0.01, (v) => `${Math.round(v * 100)}%`],
   ['mountains', 'Mountains', 0, 1.5, 0.05, (v) => v.toFixed(2)],
   ['scale', 'Landform size', 150, 2000, 10, (v) => `${v} blocks`],
@@ -262,7 +263,7 @@ function regenerateWorld() {
     continental: params.continental, landmasses: params.landmasses,
   });
   simulateTemperature(world, {
-    globalTemp: params.globalTemp, tempSpread: params.tempSpread, seasonality: params.seasonality,
+    globalTemp: params.globalTemp, tempSpread: params.tempSpread, axialTilt: params.axialTilt, spin: params.spin,
   });
   simulateWind(world);
   world.view = params.worldView;
@@ -281,7 +282,7 @@ function paintWorld(keepView) {
   document.querySelector('.legend').hidden = world.view !== 'plates';
   view.wrapX = true;
   // Motion arrows at each plate's centre, drawn in screen space so they stay crisp.
-  view.overlay = world.view === 'wind' ? windArrows : world.view !== 'plates' ? null : (ctx, ox, oy, s) => {
+  view.overlay = world.view.startsWith('wind') ? windArrows : world.view !== 'plates' ? null : (ctx, ox, oy, s) => {
     ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
     ctx.fillStyle = 'rgba(255,255,255,0.9)';
@@ -326,7 +327,7 @@ function windArrows(ctx, ox, oy, s) {
     for (let gy = y0; gy < y1; gy++) {
       for (let gx = x0; gx < x1; gx++) {
         const x = (gx + 0.5) * step, y = (gy + 0.5) * step;
-        const w = windAt(world, x, y);
+        const w = windAt(world, x, y, world.view);
         if (w.speed < 0.3) continue;
         const len = gap * 0.75 * Math.min(1, w.speed / 8);
         const dx = (w.x / w.speed) * len, dy = (w.y / w.speed) * len;
@@ -363,8 +364,8 @@ function showInfo() {
     const crust = world.sim.crust[simCellAt(world, marker.x, marker.y)] ? 'continental' : 'oceanic';
     const t = temperatureAt(world, marker.x, marker.y, L, h);
     const c = (v) => `${Math.round(v)}°`;
-    if (world.view === 'wind') {
-      const w = windAt(world, marker.x, marker.y);
+    if (world.view.startsWith('wind')) {
+      const w = windAt(world, marker.x, marker.y, world.view);
       $('info').textContent = w.speed < 0.3 ? `${where} · calm`
         : `${where} · wind from ${windFrom(w)}, ${w.speed.toFixed(1)} m/s`;
     } else if (world.view.startsWith('temp')) {

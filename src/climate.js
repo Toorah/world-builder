@@ -11,8 +11,10 @@ import { simFieldAt, heightAt } from './elevation.js';
 export const CLIMATE_DEFAULTS = {
   globalTemp: 0,   // offset: degrees C added everywhere
   tempSpread: 1,   // range: multiplier on the equator-to-pole difference
-  seasonality: 1,  // multiplier on the seasonal swing (think axial tilt)
+  axialTilt: 23.5, // degrees; sets how strong the seasons are (0 = none, Earth 23.5)
+  spin: 1,         // 1 = turns eastward like Earth, -1 = westward: flips the Coriolis effect
 };
+const EARTH_TILT = 23.5;
 
 const LAPSE = 6.5 / 1000; // degrees C per metre
 
@@ -59,15 +61,25 @@ export function simulateTemperature(world, params = {}) {
   const swing = new Float32Array(n);
   for (let id = 0; id < n; id++) {
     const lat = Math.abs(latitude(py[id]));
-    const base = 3 + 30 * Math.sin((lat * Math.PI) / 180);
+    const base = (3 + 30 * Math.sin((lat * Math.PI) / 180)) * (p.axialTilt / EARTH_TILT);
     const inland = height[id] < 0 ? 0.35 : 0.5 + 0.9 * Math.min(1, seaDist[id] / 6);
-    swing[id] = base * inland * p.seasonality;
+    swing[id] = base * inland;
   }
   sim.seaDist = seaDist;
   sim.swing = swing;
   sim.globalTemp = p.globalTemp;
   sim.tempSpread = p.tempSpread;
+  sim.axialTilt = p.axialTilt;
+  sim.spin = p.spin;
   return sim;
+}
+
+// Annual mean in degrees C at latitude lat and height h (sea surface for h < 0).
+function meanTemp(sim, lat, h) {
+  // Spread scales the curve about its midpoint (1.5 C), so poles and equator move apart or
+  // together; the offset then moves everything.
+  const sl = 1.5 + (seaLevelMean(lat) - 1.5) * sim.tempSpread;
+  return sl + sim.globalTemp - LAPSE * Math.max(0, h);
 }
 
 // { mean, warm, cold } in degrees C at (x, y) seen at level L. Sea surface uses sea level.
@@ -75,10 +87,7 @@ const out = { mean: 0, warm: 0, cold: 0 };
 export function temperatureAt(world, x, y, L, h = heightAt(world, x, y, L)) {
   const sim = world.sim;
   const lat = latitude(Math.min(NY, Math.max(0, y)));
-  // Spread scales the curve about its midpoint (1.5 C), so poles and equator move apart or
-  // together; the offset then moves everything.
-  const sl = 1.5 + (seaLevelMean(lat) - 1.5) * sim.tempSpread;
-  const mean = sl + sim.globalTemp - LAPSE * Math.max(0, h);
+  const mean = meanTemp(sim, lat, h);
   const sw = simFieldAt(sim, sim.swing, x, y);
   out.mean = mean;
   out.warm = mean + sw / 2;
@@ -103,35 +112,28 @@ export function temperatureColor(t) {
 }
 
 
-// Prevailing surface wind (yearly mean) on the simulation level, stored as map-direction
-// components in m/s: windX east (+x), windY south (+y, since map y runs north to south).
+// Surface wind on the simulation level for each half of the year, plus the yearly mean.
+// Components in m/s, map directions: x east (+x), y south (+y, map y runs north to south).
 //
-// 1. The three circulation cells per hemisphere give the belts: trade winds from the east
-//    toward the equator (0-30), westerlies toward the pole (30-60), polar easterlies (60-90),
-//    with calm belts between them (doldrums, horse latitudes).
-// 2. Land slows wind by friction.
-// 3. Mountains block it: the part of the wind blowing up a steep slope is taken away, and a
-//    few smoothing passes let the flow find its way around the range instead.
-// Not modelled yet: pressure systems from land/sea heating (monsoons need seasons with an
-// axial tilt), and anything above the surface.
+// 1. The three circulation cells per hemisphere give the belts: trade winds toward the
+//    equator (0-30), westerlies toward the pole (30-60), polar easterlies (60-90), with calm
+//    belts between. The whole pattern follows the sun toward the summer hemisphere. Which way
+//    the belts blow east-west comes from the planet's spin: turning westward flips them.
+// 2. Heating: land warmer than the rest of its latitude draws air in (a thermal low), land
+//    colder pushes it out (a high). The Coriolis effect turns that flow to the right in the
+//    north and to the left in the south (mirrored when the spin is reversed). This is what
+//    makes monsoons and the curved flow round continents.
+// 3. Land slows wind by friction.
+// 4. Mountains block it: the part blowing up a steep slope is removed, and a few smoothing
+//    passes let the flow find its way round the range.
+export const WIND_SEASONS = { wind: 0, windN: 1, windS: -1 };
+
 export function simulateWind(world) {
   const sim = world.sim;
-  const { cols, rows, py, height } = sim;
+  const { cols, rows, px, py, height } = sim;
   const n = cols * rows;
-  const s = 1 / (1 << sim.level);
-  const wx = new Float32Array(n), wy = new Float32Array(n);
-  for (let id = 0; id < n; id++) {
-    const lat = latitude(py[id]);
-    const t = Math.abs(lat) * Math.PI / 180, hemi = lat >= 0 ? 1 : -1;
-    // Zonal (east +): easterly trades, westerlies, polar easterlies; zero at 30 and 60.
-    let u = t < Math.PI / 6 ? -6 * Math.cos(3 * t) : -Math.sin(6 * t) * (t < Math.PI / 3 ? 8 : 4);
-    // Meridional (north +): toward the equator in the trades and polar easterlies,
-    // toward the pole in the westerlies.
-    const v = -hemi * Math.sin(6 * t) * 2.5;
-    const f = height[id] < 0 ? 1 : 0.7; // friction over land
-    wx[id] = u * f;
-    wy[id] = -v * f;
-  }
+  const spin = sim.spin >= 0 ? 1 : -1;
+
   // Uphill unit direction and blocking strength per cell, from land heights.
   const gx = new Float32Array(n), gy = new Float32Array(n), block = new Float32Array(n);
   const H = (i, j) => Math.max(0, height[Math.min(rows - 1, Math.max(0, j)) * cols + ((i + cols) % cols)]);
@@ -145,42 +147,120 @@ export function simulateWind(world) {
       block[id] = Math.min(0.95, len / 1200); // metres of rise per cell
     }
   }
-  const deflect = () => {
+
+  const season = (s) => {
+    const wx = new Float32Array(n), wy = new Float32Array(n);
+    // Seasonal heating this half of the year (s = 1: northern summer) as departure from the
+    // mean of its latitude row, smoothed to continental scale. Reduced to sea level (no lapse
+    // rate), so a high plateau is not read as a cold high; it is the land/sea contrast.
+    const A = new Float32Array(n);
+    for (let j = 0; j < rows; j++) {
+      let sum = 0;
+      for (let i = 0; i < cols; i++) {
+        const id = j * cols + i, lat = latitude(py[id]);
+        A[id] = (lat >= 0 ? 1 : -1) * s * sim.swing[id] / 2;
+        sum += A[id];
+      }
+      const m = sum / cols;
+      for (let i = 0; i < cols; i++) A[j * cols + i] -= m;
+    }
+    blur(A, cols, rows, 4, 2);
+    const shift = s * sim.axialTilt * 0.3; // degrees the belts follow the sun
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const id = j * cols + i;
+        const lat = latitude(py[id]);
+        const le = Math.max(-90, Math.min(90, lat - shift));
+        const t = Math.abs(le) * Math.PI / 180, hemi = le >= 0 ? 1 : -1;
+        // Zonal (east +): trades, westerlies, polar easterlies; zero at 30 and 60.
+        const u = spin * (t < Math.PI / 6 ? -6 * Math.cos(3 * t) : -Math.sin(6 * t) * (t < Math.PI / 3 ? 8 : 4));
+        // Meridional (north +): toward the equator in the trades and polar easterlies.
+        const v = -hemi * Math.sin(6 * t) * 2.5;
+        let x = u, y = -v;
+        // Thermal flow: toward warm, turned by Coriolis (none at the equator).
+        const ax = (A[j * cols + (i + 1) % cols] - A[j * cols + (i + cols - 1) % cols]) / 2;
+        const ay = (A[Math.min(rows - 1, j + 1) * cols + i] - A[Math.max(0, j - 1) * cols + i]) / 2;
+        // Right turn in map coordinates (y down) is a positive rotation.
+        const th = spin * (lat >= 0 ? 1 : -1) * 0.9 * Math.min(1, Math.abs(lat) / 20);
+        const c = Math.cos(th), sn = Math.sin(th);
+        x += THERMAL * (ax * c - ay * sn);
+        y += THERMAL * (ax * sn + ay * c);
+        const f = height[id] < 0 ? 1 : 0.7; // friction over land
+        wx[id] = x * f;
+        wy[id] = y * f;
+      }
+    }
+    smoothAround(wx, wy);
+    return [wx, wy];
+  };
+
+  const deflect = (wx, wy) => {
     for (let id = 0; id < n; id++) {
       const d = wx[id] * gx[id] + wy[id] * gy[id];
       if (d > 0) { wx[id] -= gx[id] * d * block[id]; wy[id] -= gy[id] * d * block[id]; }
     }
   };
-  deflect();
-  const ax = new Float32Array(n), ay = new Float32Array(n);
-  for (let pass = 0; pass < 6; pass++) {
-    for (let j = 0; j < rows; j++) {
-      for (let i = 0; i < cols; i++) {
-        const id = j * cols + i;
-        let sx = wx[id] * 2, sy = wy[id] * 2, c = 2;
-        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const jj = j + dj;
-          if (jj < 0 || jj >= rows) continue;
-          const m = jj * cols + ((i + di + cols) % cols);
-          sx += wx[m]; sy += wy[m]; c++;
+  const smoothAround = (wx, wy) => {
+    deflect(wx, wy);
+    const ax = new Float32Array(n), ay = new Float32Array(n);
+    for (let pass = 0; pass < 6; pass++) {
+      for (let j = 0; j < rows; j++) {
+        for (let i = 0; i < cols; i++) {
+          const id = j * cols + i;
+          let sx = wx[id] * 2, sy = wy[id] * 2, c = 2;
+          for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const jj = j + dj;
+            if (jj < 0 || jj >= rows) continue;
+            const m = jj * cols + ((i + di + cols) % cols);
+            sx += wx[m]; sy += wy[m]; c++;
+          }
+          ax[id] = sx / c; ay[id] = sy / c;
         }
-        ax[id] = sx / c; ay[id] = sy / c;
       }
+      wx.set(ax); wy.set(ay);
+      deflect(wx, wy);
     }
-    wx.set(ax); wy.set(ay);
-    deflect();
+  };
+
+  const north = season(1), south = season(-1);
+  const year = [new Float32Array(n), new Float32Array(n)];
+  for (let id = 0; id < n; id++) {
+    year[0][id] = (north[0][id] + south[0][id]) / 2;
+    year[1][id] = (north[1][id] + south[1][id]) / 2;
   }
-  sim.windX = wx;
-  sim.windY = wy;
+  sim.wind = { wind: year, windN: north, windS: south };
   return sim;
 }
 
-// Wind at (x, y) in m/s, map directions. Shared object.
+const THERMAL = 12; // m/s per (degree C per simulation cell) of smoothed temperature gradient
+
+// Box blur in place, wrapping in x, clamped in y.
+function blur(a, cols, rows, r, passes) {
+  const t = new Float32Array(a.length);
+  for (let p = 0; p < passes; p++) {
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        let sum = 0;
+        for (let d = -r; d <= r; d++) sum += a[j * cols + ((i + d + cols) % cols)];
+        t[j * cols + i] = sum / (2 * r + 1);
+      }
+    }
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        let sum = 0;
+        for (let d = -r; d <= r; d++) sum += t[Math.min(rows - 1, Math.max(0, j + d)) * cols + i];
+        a[j * cols + i] = sum / (2 * r + 1);
+      }
+    }
+  }
+}
+
+// Wind at (x, y) in m/s, map directions, for 'wind' (yearly), 'windN' or 'windS'. Shared object.
 const wind = { x: 0, y: 0, speed: 0 };
-export function windAt(world, x, y) {
-  const sim = world.sim;
-  wind.x = simFieldAt(sim, sim.windX, x, y);
-  wind.y = simFieldAt(sim, sim.windY, x, y);
+export function windAt(world, x, y, which = 'wind') {
+  const f = world.sim.wind[which];
+  wind.x = simFieldAt(world.sim, f[0], x, y);
+  wind.y = simFieldAt(world.sim, f[1], x, y);
   wind.speed = Math.hypot(wind.x, wind.y);
   return wind;
 }

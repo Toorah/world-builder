@@ -62,13 +62,21 @@ yearly mean, warmest month, coldest month, with the sea muted so coasts read.
 
 ### Wind (`src/climate.js`)
 
-Prevailing surface wind, yearly mean, on the simulation level. Three circulation cells per
-hemisphere give the belts: trade winds from the east toward the equator (0-30°), westerlies
-toward the pole (30-60°), polar easterlies (60-90°), with calm belts in between. Land slows the
-wind by friction. Mountains block it: the part blowing up a steep slope is removed and a few
-smoothing passes let the flow go round the range. Not modelled yet: pressure systems from
-land/sea heating (monsoons, the curved flow round subtropical highs), which need seasons with an
-axial tilt. Shown as arrows over muted relief; tap for direction (where it comes from) and speed.
+Surface wind for each half of the year (northern summer, southern summer) and their yearly
+mean, on the simulation level.
+
+- Belts from the three circulation cells per hemisphere: trade winds toward the equator
+  (0-30°), westerlies toward the pole (30-60°), polar easterlies, calm belts between. They shift
+  toward the summer hemisphere by 0.3 × the axial tilt.
+- **Spin**: eastward (like Earth) or westward. Westward flips the east-west part of every belt
+  and the Coriolis turn, so trade winds blow from the west.
+- Seasonal heating: land warmer than the rest of its latitude draws air in, colder land pushes
+  it out; the flow is turned right in the north and left in the south (mirrored by the spin).
+  Uses the land/sea contrast only, not altitude.
+- Land friction; mountains block the uphill part of the wind and the flow goes round them.
+
+**Axial tilt** sets the size of the seasonal swing (0° = no seasons, Earth 23.5°).
+Shown as arrows over muted relief; tap for direction (where it comes from) and speed.
 
 ## Terrain pipeline (`src/terrain.js`)
 
