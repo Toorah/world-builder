@@ -32,6 +32,16 @@
           <option value="region">Region terrain</option>
         </select>
       </div>
+      <div class="row" data-kind="world">
+        <span>Show</span>
+        <select id="worldView">
+          <option value="elevation">Elevation</option>
+          <option value="plates">Plates</option>
+          <option value="temp">Temperature, yearly mean</option>
+          <option value="tempWarm">Temperature, warmest month</option>
+          <option value="tempCold">Temperature, coldest month</option>
+        </select>
+      </div>
       <div class="row seed">
         <span>Seed</span>
         <input id="seed" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -48,7 +58,6 @@
       <div id="sliders"></div>
       <p class="legend" data-kind="world"><i style="background:#e63c32"></i>converging <i style="background:#4696ff"></i>spreading <i style="background:#fad23c"></i>sliding past</p>
       <div class="buttons">
-        <button id="worldView" data-kind="world">Elevation</button>
         <button id="mode" data-kind="region">Relief</button>
         <button id="fit">Fit</button>
         <button id="reset">Defaults</button>

@@ -5,13 +5,14 @@ import {
 } from './plates.js';
 import { TileLayer } from './tiles.js';
 import { simulateElevation, heightAt, simCellAt, ELEVATION_DEFAULTS } from './elevation.js';
+import { simulateTemperature, temperatureAt } from './climate.js';
 import { hashString, mulberry32 } from './noise.js';
 import { renderHeightmap } from './render.js';
 import { MapView } from './view.js';
 
 // kind: 'world' = whole-planet plate map (wraps left-right), 'region' = block heightmap.
 const DEFAULTS = {
-  kind: 'world', worldView: 'elevation', worldSea: 0, mountainHeight: 1,
+  kind: 'world', worldView: 'elevation', worldSea: 0, mountainHeight: 1, globalTemp: 0, tempSpread: 1, seasonality: 1,
   ...TERRAIN_DEFAULTS, ...PLATE_DEFAULTS, continental: ELEVATION_DEFAULTS.continental,
   landmasses: ELEVATION_DEFAULTS.landmasses,
 };
@@ -45,6 +46,9 @@ const SLIDERS = [
   ['plateRoughness', 'Border roughness', 0, 1.5, 0.05, (v) => v.toFixed(2), 'world'],
   ['worldSea', 'Sea level', -2000, 2000, 50, (v) => `${v > 0 ? '+' : ''}${v} m`, 'world'],
   ['mountainHeight', 'Mountain height', 0, 2, 0.05, (v) => v.toFixed(2), 'world'],
+  ['globalTemp', 'Global temperature', -15, 15, 0.5, (v) => `${v > 0 ? '+' : ''}${v} °C`, 'world'],
+  ['tempSpread', 'Equator–pole range', 0.3, 2, 0.05, (v) => `${v.toFixed(2)}×`, 'world'],
+  ['seasonality', 'Seasons', 0, 2, 0.05, (v) => `${v.toFixed(2)}×`, 'world'],
   ['water', 'Water', 0, 0.8, 0.01, (v) => `${Math.round(v * 100)}%`],
   ['mountains', 'Mountains', 0, 1.5, 0.05, (v) => v.toFixed(2)],
   ['scale', 'Landform size', 150, 2000, 10, (v) => `${v} blocks`],
@@ -159,10 +163,9 @@ function buildControls() {
     paint(true);
   });
   $('fit').addEventListener('click', () => view.fit());
-  $('worldView').textContent = params.worldView === 'plates' ? 'Plates' : 'Elevation';
-  $('worldView').addEventListener('click', () => {
-    params.worldView = params.worldView === 'plates' ? 'elevation' : 'plates';
-    $('worldView').textContent = params.worldView === 'plates' ? 'Plates' : 'Elevation';
+  $('worldView').value = params.worldView;
+  $('worldView').addEventListener('change', () => {
+    params.worldView = $('worldView').value;
     writeHash();
     if (!world) return;
     world.view = params.worldView;
@@ -258,6 +261,9 @@ function regenerateWorld() {
     seaLevel: params.worldSea, mountainHeight: params.mountainHeight,
     continental: params.continental, landmasses: params.landmasses,
   });
+  simulateTemperature(world, {
+    globalTemp: params.globalTemp, tempSpread: params.tempSpread, seasonality: params.seasonality,
+  });
   world.view = params.worldView;
   map = null;
   mapParams = { ...params };
@@ -320,7 +326,13 @@ function showInfo() {
     const h = Math.round(heightAt(world, marker.x, marker.y, L));
     const where = h < 0 ? `${-h} m deep` : `${h} m`;
     const crust = world.sim.crust[simCellAt(world, marker.x, marker.y)] ? 'continental' : 'oceanic';
-    $('info').textContent = `${where} · plate ${pl.id + 1}, ${crust} crust · cell L${L}`;
+    const t = temperatureAt(world, marker.x, marker.y, L, h);
+    const c = (v) => `${Math.round(v)}°`;
+    if (world.view.startsWith('temp')) {
+      $('info').textContent = `${where} · mean ${c(t.mean)} C · warmest ${c(t.warm)} · coldest ${c(t.cold)}`;
+    } else {
+      $('info').textContent = `${where} · ${c(t.mean)} C · plate ${pl.id + 1}, ${crust} crust · L${L}`;
+    }
     return;
   }
   if (!map) return;

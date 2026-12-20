@@ -51,6 +51,15 @@ finer than the simulation (rugged where high), so coasts and hills sharpen as yo
 the large shape stays put. Each displayed cell is one colour (hypsometric tint) lit by the
 slope across it. Sliders: sea level and mountain height.
 
+### Temperature (`src/climate.js`)
+
+Yearly mean: a sea-level latitude curve (about 27 C at the equator, -24 C at the poles),
+scaled about its midpoint by the equator-pole range slider and moved by the global
+temperature slider, minus 6.5 C per km of altitude. Seasonal swing (warmest minus coldest
+month) grows with latitude and with distance from the sea (breadth-first over the simulation
+cells), times the seasons slider. No currents or winds yet; later steps adjust this. Views:
+yearly mean, warmest month, coldest month, with the sea muted so coasts read.
+
 ## Terrain pipeline (`src/terrain.js`)
 
 One cell = one block; the output is surface Y per block.

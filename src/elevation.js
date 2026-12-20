@@ -263,7 +263,13 @@ export function simCellAt(world, x, y) {
 
 // Gaussian-weighted average of the nearby simulation cells: smooth, no steps at cell edges.
 export function simHeightAt(sim, x, y) {
-  const { cols, rows, px, py, height } = sim;
+  return simFieldAt(sim, sim.height, x, y);
+}
+
+// Same smooth interpolation for any per-cell simulation field.
+export function simFieldAt(sim, field, x, y) {
+  const { cols, rows, px, py } = sim;
+  const height = field;
   const s = 1 / (1 << sim.level);
   const gx = Math.floor(x / s), gy = Math.floor(y / s);
   let sum = 0, wsum = 0;

@@ -6,6 +6,7 @@ import {
   BOUNDARY_COLORS, plateColor,
 } from './plates.js';
 import { heightAt, simCellAt, SIM_LEVEL } from './elevation.js';
+import { temperatureAt, temperatureColor } from './climate.js';
 
 function lerp(a, b, t) { return a + (b - a) * t; }
 
@@ -30,7 +31,9 @@ export function renderTile(world, z, tx, ty) {
   const n = TILE + 2; // one extra pixel on every side, to find edges on the tile border
   const span = TILE_UNITS0 / (1 << z);
   const L = Math.min(z, MAX_LEVEL);
-  const elevation = world.view === 'elevation';
+  // Views drawn from elevation cells: relief, or a climate field with the relief shading on top.
+  const field = { temp: 'mean', tempWarm: 'warm', tempCold: 'cold' }[world.view];
+  const elevation = world.view === 'elevation' || !!field;
   const plate = new Uint16Array(n * n);
   const cell = new Float64Array(n * n);
   const crust = new Uint8Array(n * n);
@@ -62,7 +65,12 @@ export function renderTile(world, z, tx, ty) {
           const k = 1 / (2 * e * 60000);
           const gx = h < 0 ? 0 : hx * k, gy = h < 0 ? 0 : hy * k;
           const lit = Math.max(0, (gx * 0.6 + gy * 0.6 + 0.6) / Math.sqrt(gx * gx + gy * gy + 1));
-          const col = elevationColor(h);
+          let col;
+          if (field) {
+            col = temperatureColor(temperatureAt(world, cx, cy, L, h)[field]);
+            // Sea muted towards slate so coastlines read; land keeps the full colour.
+            if (h < 0) col = [col[0] * 0.5 + 30, col[1] * 0.5 + 42, col[2] * 0.5 + 60];
+          } else col = elevationColor(h);
           const f = h < 0 ? 1 : 0.72 + 0.45 * lit;
           shade.set(id, [col[0] * f, col[1] * f, col[2] * f]);
         }
