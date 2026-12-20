@@ -1,4 +1,4 @@
-# World Planner
+# World Builder
 
 A browser tool for planning Minecraft worlds on a phone or tablet: generate terrain as a 2D
 heightmap, then (later) pick town sites and grow towns on it. Companion to
