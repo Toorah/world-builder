@@ -9,6 +9,7 @@ import { simulateTemperature, temperatureAt, simulateWind, windAt, windFrom, set
 import { simulateRain, rainAt } from './rain.js';
 import { zoneAt, zoneName } from './biomes.js';
 import { simulateHydrology, RIVER_MIN } from './hydro.js';
+import { buildRivers, drawRivers } from './rivers.js';
 import { simulateCurrents, currentAt } from './ocean.js';
 import { hashString, mulberry32 } from './noise.js';
 import { renderHeightmap } from './render.js';
@@ -347,7 +348,7 @@ function regenerateWorld() {
   simulateCurrents(world);
   simulateRain(world);
   simulateHydrology(world);
-  rivers = riverSegments(world);
+  rivers = buildRivers(world);
   setTimeOfYear(world, params.yearTime);
   world.view = params.worldView;
   map = null;
@@ -435,36 +436,11 @@ function flowArrows(ctx, ox, oy, s, sample, full, colour) {
   }
 }
 
-// Rivers: a segment from each simulation cell carrying more than RIVER_MIN to the cell it
-// drains into, width growing with discharge. Built once per world, drawn in screen space.
+// Rivers (built once per world in rivers.js, drawn in screen space).
 const RIVER_VIEWS = new Set(['elevation', 'terrainNow']);
 let rivers = [];
-function riverSegments(w) {
-  const { flow, receiver, px, py } = w.sim;
-  const out = [];
-  for (let id = 0; id < flow.length; id++) {
-    const r = receiver[id];
-    if (w.sim.ocean[id] || r < 0 || flow[id] < RIVER_MIN || (w.sim.inLake[id] && w.sim.inLake[r])) continue;
-    let x2 = px[r];
-    if (x2 - px[id] > NX / 2) x2 -= NX; else if (px[id] - x2 > NX / 2) x2 += NX;
-    out.push([px[id], py[id], x2, py[r], Math.min(4.5, 0.7 + 0.9 * Math.log2(flow[id] / RIVER_MIN))]);
-  }
-  return out;
-}
 function riverLines(ctx, ox, oy, s) {
-  const zoom = Math.min(2.5, Math.max(1, s / 30));
-  const paths = new Map(); // rounded width -> Path2D
-  for (const [x1, y1, x2, y2, wd] of rivers) {
-    const k = Math.round(wd * zoom * 2) / 2;
-    if (!paths.has(k)) paths.set(k, new Path2D());
-    const p = paths.get(k);
-    p.moveTo(ox + x1 * s, oy + y1 * s);
-    p.lineTo(ox + x2 * s, oy + y2 * s);
-  }
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = world.view === 'terrainNow' ? 'rgb(36,78,118)' : 'rgb(80,135,190)';
-  for (const [k, p] of paths) { ctx.lineWidth = k; ctx.stroke(p); }
+  drawRivers(ctx, ox, oy, s, rivers, world.view === 'terrainNow' ? 'rgb(36,78,118)' : 'rgb(80,135,190)');
 }
 
 function windArrows(ctx, ox, oy, s) {
@@ -474,7 +450,7 @@ function windArrows(ctx, ox, oy, s) {
 // Ocean currents, red where they carry warm water poleward, blue where cold water flows
 // toward the equator.
 function currentArrows(ctx, ox, oy, s) {
-  flowArrows(ctx, ox, oy, s, (x, y) => (world.sim.height[simCellAt(world, x, y)] < 0 ? currentAt(world, x, y) : null), 0.6,
+  flowArrows(ctx, ox, oy, s, (x, y) => (world.sim.ocean[simCellAt(world, x, y)] ? currentAt(world, x, y) : null), 0.6,
     (c) => (c.heat > 1 ? 'rgb(255,130,100)' : c.heat < -1 ? 'rgb(120,200,255)' : 'rgba(255,255,255,0.95)'));
 }
 

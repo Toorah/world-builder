@@ -120,7 +120,10 @@ at least 150 m deep at its deepest is a lake; its open water is the part 100 m d
 (shallower is marsh/floodplain, water runs through). A lake gets the rain on its surface and
 loses 1.2 × potential evaporation; if that beats its inflow it stops overflowing and shrinks to
 the lowest cells it can keep: a salt lake, with no river below it. Rivers are drawn from
-cells carrying 400 m³/s or more, width by discharge.
+cells carrying 400 m³/s or more, width by discharge (`src/rivers.js`): each cell step is a
+Catmull-Rom curve through its main upstream cell and the next cell down, with sine meanders
+(zero at both ends) whose finer octaves fade in as the step grows on screen; mouths run on half
+a step so they reach the finer coastline.
 
 ### Terrain, natural colours (`src/terrainColor.js`)
 
