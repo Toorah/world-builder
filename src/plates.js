@@ -228,3 +228,4 @@ export function plateColor(pl, dark) {
 
 export const TILE = 256;       // tile size in pixels
 export const TILE_UNITS0 = 16; // level-0 units across a zoom-0 tile, so 4 x 2 tiles cover the map
+export const MIN_LEVEL = 2;   // coarsest cells drawn, however far out (the simulation level)
