@@ -57,7 +57,7 @@ Yearly mean: a sea-level latitude curve (about 27 C at the equator, -24 C at the
 scaled about its midpoint by the equator-pole range slider and moved by the global
 temperature slider, minus 6.5 C per km of altitude. Seasonal swing (warmest minus coldest
 month) grows with latitude and with distance from the sea (breadth-first over the simulation
-cells), times the seasons slider. No currents or winds yet; later steps adjust this. Views:
+cells), scaled by the axial tilt. No currents or winds yet; later steps adjust this. Views:
 yearly mean, warmest month, coldest month, with the sea muted so coasts read.
 
 ### Wind (`src/climate.js`)
