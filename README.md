@@ -136,7 +136,11 @@ floodplain, so at any zoom a river runs in its valley, never over a hill. Mouths
 below sea level (estuary).
 
 Water is coloured by depth on one ramp, sea, lakes and rivers alike (river depth
-0.27·Q^0.39 m), so a river meets the shallow coastal water in the same tone.
+0.27·Q^0.39 m). Over its last three steps a river fades into the colour of the water it
+flows into, as deep as that water is shown where they meet.
+
+The bar at the top shows the level of detail on screen and its cell size (LOD 0 ≈ 625 km,
+halving per level).
 
 ### Terrain, natural colours (`src/terrainColor.js`)
 

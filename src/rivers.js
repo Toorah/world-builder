@@ -18,6 +18,7 @@ const SAMPLES = 64;                    // points per cell step
 const AMP = [0.16, 0.08, 0.04, 0.02];  // meander size per octave, share of the step length
 const GRID = 8;                        // spatial index buckets per map unit
 const FULL = [[0, SAMPLES]];
+const FADE = 3;                        // steps over which a river takes the colour of the water it joins
 
 // Water depth of a river in metres from its discharge (hydraulic geometry, d ~ 0.27 Q^0.39).
 export function riverDepth(q) {
@@ -84,9 +85,12 @@ export function attachRivers(world) {
       wetA: !!inLake[id], wetB: mouth || !!inLake[r], // an end in open water is cut at the shore
       width: Math.min(4.5, 0.7 + 0.9 * Math.log2(q / RIVER_MIN)),
       valley: 0.035 + 0.02 * Math.log2(q / RIVER_MIN), // half-width in map units (~20-80 km)
-      bedA, bedB,
+      bedA, bedB, from: id, to: r, next: -1,
     });
   }
+  // Downstream neighbour of each step, for fading a river into the water it joins.
+  const byCell = new Map(rivers.map((rv, i) => [rv.from, i]));
+  for (const rv of rivers) rv.next = byCell.get(rv.to) ?? -1;
   world.rivers = rivers;
 
   // Spatial index of the curve pieces, x wrapped.
@@ -142,40 +146,59 @@ export function attachRivers(world) {
 
 // Draws the rivers in screen space, coloured by depth through colourOf(depthMetres). A mouth
 // or lake end stops where the shore of the level shown begins (wet(x, y)), cached per level.
-export function drawRivers(ctx, ox, oy, s, rivers, colourOf, level, wet) {
+export function drawRivers(ctx, ox, oy, s, rivers, colourOf, level, wet, depthAt) {
   const dpr = window.devicePixelRatio || 1;
   const W = ctx.canvas.width / dpr, H = ctx.canvas.height / dpr;
   const zoom = Math.min(2.5, Math.max(1, s / 30));
   const paths = new Map(); // "width|colour" -> Path2D
+  // Pieces of a step drawn over land at this level (cached per level). Only steps that can be
+  // wet are checked: an end in open water, or a bed near sea level.
+  const runsOf = (r) => {
+    if (!(r.wetA || r.wetB || Math.min(r.bedA, r.bedB) < 30)) return FULL;
+    r.cut ??= {};
+    if (!r.cut[level]) {
+      const p = r.pts, out = [];
+      let a = -1;
+      for (let k = 0; k <= SAMPLES; k++) {
+        const dry = !wet(p[k * 2], p[k * 2 + 1]);
+        if (dry && a < 0) a = k;
+        if (!dry && a >= 0) { out.push([a, k]); a = -1; }
+      }
+      if (a >= 0 && a < SAMPLES) out.push([a, SAMPLES]);
+      r.cut[level] = out;
+    }
+    return r.cut[level];
+  };
   for (const r of rivers) {
     const p = r.pts;
     const ax = ox + p[0] * s, ay = oy + p[1] * s, bx = ox + p[SAMPLES * 2] * s, by = oy + p[SAMPLES * 2 + 1] * s;
     const pad = r.len * s * 0.4 + 10;
     if (Math.max(ax, bx) < -pad || Math.min(ax, bx) > W + pad || Math.max(ay, by) < -pad || Math.min(ay, by) > H + pad) continue;
-    // Depth in a few steps so paths batch; the mouth takes the coast's colour.
-    const depth = Math.round(r.depth / 3) * 3;
+    // Depth in a few steps so paths batch. Over its last FADE steps a river fades into the
+    // colour of the water it flows into (sea or lake, as deep as shown where it meets it).
+    let d = r.depth;
+    for (let k = 0, cur = r; k < FADE && cur; k++) {
+      if (cur.wetB) {
+        const end = runsOf(cur);
+        if (end.length) {
+          const e = end[end.length - 1][1];
+          cur.shore ??= {};
+          cur.shore[level] ??= depthAt(cur.pts[e * 2], cur.pts[e * 2 + 1]);
+          const f = 1 - (k + 0.5) / FADE;
+          d = r.depth + (cur.shore[level] - r.depth) * f;
+        }
+        break;
+      }
+      cur = cur.next >= 0 ? rivers[cur.next] : null;
+    }
+    const depth = Math.round(d / 3) * 3;
     const key = `${Math.round(r.width * zoom * 2) / 2}|${colourOf(depth)}`;
     if (!paths.has(key)) paths.set(key, new Path2D());
     const path = paths.get(key);
     // Drawn only over land: pieces over the sea or a lake shown at this level are left out
     // (river ends at a shore, or a lowland river beside the sea). Checked only for steps that
     // can be wet, and cached per level.
-    let runs = FULL;
-    if (r.wetA || r.wetB || Math.min(r.bedA, r.bedB) < 30) {
-      r.cut ??= {};
-      if (!r.cut[level]) {
-        const out = [];
-        let a = -1;
-        for (let k = 0; k <= SAMPLES; k++) {
-          const dry = !wet(p[k * 2], p[k * 2 + 1]);
-          if (dry && a < 0) a = k;
-          if (!dry && a >= 0) { out.push([a, k]); a = -1; }
-        }
-        if (a >= 0 && a < SAMPLES) out.push([a, SAMPLES]);
-        r.cut[level] = out;
-      }
-      runs = r.cut[level];
-    }
+    const runs = runsOf(r);
     // Fewer points when the step is small on screen.
     const step = Math.max(1, Math.min(16, Math.floor(SAMPLES / Math.max(2, (r.len * s) / 4))));
     for (const [start, end] of runs) {

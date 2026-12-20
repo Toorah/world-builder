@@ -4,7 +4,7 @@ import {
   NX, NY, MAX_LEVEL, TILE, TILE_UNITS0,
 } from './plates.js';
 import { TileLayer } from './tiles.js';
-import { simulateElevation, heightAt, simCellAt, ELEVATION_DEFAULTS, isSea } from './elevation.js';
+import { simulateElevation, heightAt, simCellAt, ELEVATION_DEFAULTS, isSea, simFieldAt } from './elevation.js';
 import { simulateTemperature, temperatureAt, simulateWind, windAt, windFrom, setTimeOfYear } from './climate.js';
 import { simulateRain, rainAt } from './rain.js';
 import { zoneAt, zoneName } from './biomes.js';
@@ -111,6 +111,14 @@ const view = new MapView($('map'), {
     showInfo();
   },
 });
+// Level of detail shown, with the cell size it means (level 0: 64 cells round a 40,000 km
+// equator, so ~625 km; each level halves it).
+view.onPaint = () => {
+  const el = $('lod');
+  if (params.kind !== 'world' || !world) { el.textContent = ''; return; }
+  const L = shownLevel(), km = 40000 / (NX << L);
+  el.textContent = `LOD ${L} · ${km >= 10 ? Math.round(km) : km.toFixed(1)} km cells`;
+};
 
 function readHash() {
   const p = { ...DEFAULTS };
@@ -444,12 +452,16 @@ const rgb = (c) => `rgb(${c.map(Math.round).join(',')})`;
 function riverLines(ctx, ox, oy, s) {
   const terrain = world.view === 'terrainNow';
   const L = shownLevel();
+  // Judged at the cell that is drawn there, so a river stops exactly where water is shown
+  // and fades into the colour that water is drawn in.
+  const at = (x, y) => {
+    const c = nearestCell(x, y, L, world.seed);
+    const h = heightAt(world, c.x, c.y, L);
+    if (isSea(world, c.x, c.y, h)) return -h;
+    return lakeAt(world, c.x, c.y) ? simFieldAt(world.sim, world.sim.lakeDepth, c.x, c.y) : -1;
+  };
   drawRivers(ctx, ox, oy, s, world.rivers, (d) => rgb(terrain ? waterColor(d) : elevationColor(-d)), L,
-    (x, y) => {
-      // Judged at the cell that is drawn there, so a river stops exactly where water is shown.
-      const c = nearestCell(x, y, L, world.seed);
-      return isSea(world, c.x, c.y, heightAt(world, c.x, c.y, L)) || lakeAt(world, c.x, c.y) > 0;
-    });
+    (x, y) => at(x, y) >= 0, (x, y) => Math.max(0, at(x, y)));
 }
 
 function windArrows(ctx, ox, oy, s) {

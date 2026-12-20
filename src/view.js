@@ -16,6 +16,7 @@ export class MapView {
     this.marker = null;
     this.wrapX = false; // draw the image repeated left-right (world map)
     this.overlay = null; // optional (ctx, sx, sy, scale) painter called for each copy
+    this.onPaint = null; // optional () => void after each paint (readouts of the view)
     this.tiles = null;   // TileLayer: draw tiles at a zoom-dependent level instead of an image
     this.pointers = new Map();
     this.gesture = null;
@@ -157,6 +158,7 @@ export class MapView {
   }
 
   paint() {
+    this.onPaint?.();
     const { ctx, canvas } = this;
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
