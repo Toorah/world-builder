@@ -13,14 +13,24 @@ python3 -m http.server 8000
 ```
 then open http://localhost:8000. (Module workers need http, not `file://`.)
 
-## World map (`src/plates.js`)
+## World map (`src/plates.js`, `src/tiles.js`)
 
 The default map. A naive 2:1 rectangle, no projection; x wraps around, y does not.
-Tectonic plates are a weighted Voronoi diagram (plate seeds with random weights for size
-variation, wrapped x distance) over a position warped by horizontally tiling noise for
-irregular borders. Plates are continental or oceanic and have a random motion vector;
-borders are classed by relative motion as converging (red), spreading (blue) or sliding
-past (yellow). Tap a plate for its type and share of the map.
+
+It is cell based, with levels of detail. Level 0 is a 64 x 32 grid of jittered points (their
+Voronoi cells); each level halves the spacing, up to level 12. Any level can be evaluated at
+any point without storing the others. Plates are grown over the level-0 cells (a Dijkstra
+flood fill with random edge costs and per-plate growth weights); a finer cell takes the plate
+of the coarser cell its slightly jittered point falls in, recursively, so plate borders follow
+the cells of the level on screen and gain detail as you zoom.
+
+The view is a tile pyramid: zoom z shows level-z cells (~16 per 256-pixel tile), rendered by a
+pool of workers (`src/tileWorker.js`) for the tiles on screen only, with a coarser cached tile
+standing in while one renders.
+
+Plates are continental or oceanic and have a random motion vector; borders are classed by
+relative motion as converging (red), spreading (blue) or sliding past (yellow). Tap for the
+plate and the cell under your finger.
 
 ## Terrain pipeline (`src/terrain.js`)
 

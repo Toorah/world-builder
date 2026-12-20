@@ -1,5 +1,9 @@
 import { DEFAULTS as TERRAIN_DEFAULTS } from './terrain.js';
-import { PLATE_DEFAULTS, renderPlates } from './plates.js';
+import {
+  PLATE_DEFAULTS, generateWorld, plateAt, cellHit,
+  NX, NY, MAX_LEVEL, TILE, TILE_UNITS0,
+} from './plates.js';
+import { TileLayer } from './tiles.js';
 import { renderHeightmap } from './render.js';
 import { MapView } from './view.js';
 
@@ -148,8 +152,11 @@ function showKind() {
   $('toggle').textContent = params.kind === 'world' ? 'World' : 'Terrain';
 }
 
+let tileLayer = null;
+
 function regenerate() {
   writeHash();
+  if (params.kind === 'world') return regenerateWorld();
   if (worker) worker.terminate(); // a newer request supersedes a running one
   worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   const id = ++jobId;
@@ -200,16 +207,33 @@ async function paint(keepView) {
   view.setImage(bmp, n, n, keepView);
 }
 
-async function paintWorld(keepView) {
-  const { w, h, plates } = world;
-  const bmp = await createImageBitmap(new ImageData(renderPlates(world), w, h));
+// The world map is cheap to generate (the plates live on 64 x 32 cells); the cost is in the
+// tiles, which workers render on demand for whatever is on screen.
+function regenerateWorld() {
+  if (worker) worker.terminate();
+  worker = null;
+  const t0 = performance.now();
+  const keepView = mapParams && mapParams.kind === 'world';
+  world = generateWorld(params);
+  map = null;
+  mapParams = { ...params };
+  if (!tileLayer) tileLayer = new TileLayer(() => view.draw());
+  tileLayer.setWorld(world);
+  $('progress').hidden = true;
+  $('timing').textContent = `${Math.round(performance.now() - t0)} ms`;
+  paintWorld(keepView);
+  showInfo();
+}
+
+function paintWorld(keepView) {
+  const { plates } = world;
   view.wrapX = true;
   // Motion arrows at each plate's centre, drawn in screen space so they stay crisp.
   view.overlay = (ctx, ox, oy, s) => {
     ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
     ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    const len = Math.min(60, Math.max(22, w * s * 0.035));
+    const len = Math.min(60, Math.max(22, NX * s * 0.035));
     for (const pl of plates) {
       if (!pl.area) continue;
       const x = ox + pl.cx * s, y = oy + pl.cy * s;
@@ -230,23 +254,26 @@ async function paintWorld(keepView) {
       ctx.fill();
     }
   };
-  view.setImage(bmp, w, h, keepView);
+  view.setTiles({ layer: tileLayer, spec: { TILE, TILE_UNITS0, maxZ: MAX_LEVEL } }, NX, NY, keepView);
 }
 
-const BOUNDARY_NAMES = ['', 'convergent', 'divergent', 'transform'];
+// Cell level currently shown, matching the view's tile choice.
+function shownLevel() {
+  const dpr = window.devicePixelRatio || 1;
+  return Math.max(0, Math.min(MAX_LEVEL, Math.round(Math.log2((view.scale * dpr * TILE_UNITS0) / TILE))));
+}
 
 function showInfo() {
   if (world) {
-    const { w, h, plates, plateOf, boundary } = world;
+    const { plates } = world;
     if (!marker) {
       $('info').textContent = `${plates.length} plates · tap a plate`;
       return;
     }
-    const i = marker.y * w + marker.x;
-    const pl = plates[plateOf[i]];
-    const share = Math.round((pl.area / (w * h)) * 100);
-    const b = boundary[i] ? ` · ${BOUNDARY_NAMES[boundary[i]]} boundary` : '';
-    $('info').textContent = `Plate ${pl.id + 1} · ${pl.continental ? 'continental' : 'oceanic'} · ${share}% of map${b}`;
+    const L = shownLevel();
+    const pl = plates[plateAt(world, marker.x, marker.y, L)];
+    const share = Math.round((pl.area / (NX * NY)) * 100);
+    $('info').textContent = `Plate ${pl.id + 1} · ${pl.continental ? 'continental' : 'oceanic'} · ${share}% · cell L${L} ${cellHit.i},${cellHit.j}`;
     return;
   }
   if (!map) return;

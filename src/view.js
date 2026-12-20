@@ -16,6 +16,7 @@ export class MapView {
     this.marker = null;
     this.wrapX = false; // draw the image repeated left-right (world map)
     this.overlay = null; // optional (ctx, sx, sy, scale) painter called for each copy
+    this.tiles = null;   // TileLayer: draw tiles at a zoom-dependent level instead of an image
     this.pointers = new Map();
     this.gesture = null;
 
@@ -29,7 +30,18 @@ export class MapView {
     this.resize();
   }
 
+  setTiles(tiles, w, h, keepView) {
+    this.tiles = tiles;
+    this.image = null;
+    const sameSize = this.w === w && this.h === h;
+    this.w = w;
+    this.h = h;
+    if (!keepView || !sameSize) this.fit();
+    this.draw();
+  }
+
   setImage(image, w, h, keepView) {
+    this.tiles = null;
     this.image = image;
     const sameSize = this.w === w && this.h === h;
     this.w = w;
@@ -67,7 +79,7 @@ export class MapView {
   zoomAt(sx, sy, factor) {
     const r = this.canvas.getBoundingClientRect();
     const minScale = Math.min(r.width / this.w, r.height / this.h) * 0.5;
-    const s = Math.min(64, Math.max(minScale, this.scale * factor));
+    const s = Math.min(this.tiles ? 1 << 16 : 64, Math.max(minScale, this.scale * factor));
     const [wx, wy] = this.toWorld(sx, sy);
     this.scale = s;
     this.tx = sx - wx * s;
@@ -117,7 +129,10 @@ export class MapView {
     if (!cancelled && g && !g.moved && this.pointers.size === 0 && performance.now() - g.t < 400) {
       const [wx, wy] = this.toWorld(...this.local(e));
       const tx = this.wrapX ? ((wx % this.w) + this.w) % this.w : wx;
-      if (tx >= 0 && wy >= 0 && tx < this.w && wy < this.h && this.onTap) this.onTap(Math.floor(tx), Math.floor(wy));
+      if (tx >= 0 && wy >= 0 && tx < this.w && wy < this.h && this.onTap) {
+        if (this.tiles) this.onTap(tx, wy);
+        else this.onTap(Math.floor(tx), Math.floor(wy));
+      }
     }
     if (this.pointers.size === 0) this.gesture = null;
   }
@@ -147,8 +162,9 @@ export class MapView {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#0d1b2a';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    if (!this.image) return;
+    if (!this.image && !this.tiles) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (this.tiles) return this.paintTiles(ctx, dpr);
     // Past ~2 screen pixels per block, show blocks as hard squares.
     ctx.imageSmoothingEnabled = this.scale * dpr < 2;
     // Copies to draw: just one, or as many as cover the screen when wrapping.
@@ -180,6 +196,61 @@ export class MapView {
       ctx.beginPath();
       ctx.arc(sx, sy, rad + 2, 0, Math.PI * 2);
       ctx.stroke();
+    }
+  }
+
+  // Tile pyramid: zoom z has tiles of tileUnits0 / 2^z map units, TILE pixels each. Pick the
+  // z whose pixels are closest to device pixels; draw a coarser cached tile while one renders.
+  paintTiles(ctx, dpr) {
+    const T = this.tiles;
+    const { TILE, TILE_UNITS0, maxZ } = T.spec;
+    const r = this.canvas.getBoundingClientRect();
+    const z = Math.max(0, Math.min(maxZ, Math.round(Math.log2((this.scale * dpr * TILE_UNITS0) / TILE))));
+    const span = TILE_UNITS0 / (1 << z);
+    const spx = span * this.scale;
+    const cols = Math.round(this.w / span), rows = Math.round(this.h / span);
+    const tx0 = Math.floor(-this.tx / spx), tx1 = Math.floor((r.width - this.tx) / spx);
+    const ty0 = Math.max(0, Math.floor(-this.ty / spx)), ty1 = Math.min(rows - 1, Math.floor((r.height - this.ty) / spx));
+    ctx.imageSmoothingEnabled = true;
+    const wanted = [];
+    const cx = (tx0 + tx1) / 2, cy = (ty0 + ty1) / 2;
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const wx = ((tx % cols) + cols) % cols;
+        const sx = this.tx + tx * spx, sy = this.ty + ty * spx;
+        const bmp = T.layer.get(z, wx, ty);
+        if (bmp) {
+          ctx.drawImage(bmp, sx, sy, spx + 0.5, spx + 0.5);
+          continue;
+        }
+        wanted.push([z, wx, ty, (tx - cx) ** 2 + (ty - cy) ** 2]);
+        // Fallback: the nearest coarser tile that is cached, cropped to this tile's area.
+        for (let zz = z - 1; zz >= 0; zz--) {
+          const d = z - zz;
+          const p = T.layer.get(zz, wx >> d, ty >> d);
+          if (!p) continue;
+          const sub = TILE / (1 << d);
+          ctx.drawImage(p, (wx % (1 << d)) * sub, (ty % (1 << d)) * sub, sub, sub, sx, sy, spx + 0.5, spx + 0.5);
+          break;
+        }
+      }
+    }
+    wanted.sort((a, b) => a[3] - b[3]); // centre of the screen first
+    T.layer.want(wanted.map(([a, b, c]) => [a, b, c]));
+
+    // Overlay and marker once per horizontal copy of the map on screen.
+    const sw = this.w * this.scale;
+    const k0 = Math.floor(-this.tx / sw), k1 = Math.floor((r.width - this.tx) / sw);
+    for (let k = k0; k <= k1; k++) {
+      const ox = this.tx + k * sw;
+      if (this.overlay) this.overlay(ctx, ox, this.ty, this.scale);
+      if (this.marker) {
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(ox + this.marker.x * this.scale, this.ty + this.marker.y * this.scale, 8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
   }
 
