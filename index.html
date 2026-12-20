@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0d1b2a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>World Planner</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="panel-open">
+  <canvas id="map"></canvas>
+
+  <header id="bar">
+    <span id="info">Generating…</span>
+    <span id="timing"></span>
+  </header>
+
+  <div id="progress" hidden>
+    <span id="progress-label"></span>
+    <div class="track"><div id="progress-bar"></div></div>
+  </div>
+
+  <aside id="panel">
+    <button id="toggle" aria-label="Toggle settings">Terrain</button>
+    <div class="content">
+      <div class="row seed">
+        <span>Seed</span>
+        <input id="seed" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="dice" title="Random seed">🎲</button>
+      </div>
+      <div class="row">
+        <span>Map size</span>
+        <select id="size">
+          <option value="512">512 × 512</option>
+          <option value="1024">1024 × 1024</option>
+          <option value="2048">2048 × 2048 (slow)</option>
+        </select>
+      </div>
+      <div id="sliders"></div>
+      <div class="buttons">
+        <button id="mode">Relief</button>
+        <button id="fit">Fit</button>
+        <button id="reset">Defaults</button>
+        <button id="download">Heightmap PNG</button>
+      </div>
+    </div>
+  </aside>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
