@@ -1,6 +1,6 @@
 import { DEFAULTS as TERRAIN_DEFAULTS } from './terrain.js';
 import {
-  PLATE_DEFAULTS, generateWorld, plateAt,
+  PLATE_DEFAULTS, generateWorld, plateAt, nearestCell,
   NX, NY, MAX_LEVEL, TILE, TILE_UNITS0,
 } from './plates.js';
 import { TileLayer } from './tiles.js';
@@ -445,7 +445,11 @@ function riverLines(ctx, ox, oy, s) {
   const terrain = world.view === 'terrainNow';
   const L = shownLevel();
   drawRivers(ctx, ox, oy, s, world.rivers, (d) => rgb(terrain ? waterColor(d) : elevationColor(-d)), L,
-    (x, y) => isSea(world, x, y, heightAt(world, x, y, L)) || lakeAt(world, x, y) > 0);
+    (x, y) => {
+      // Judged at the cell that is drawn there, so a river stops exactly where water is shown.
+      const c = nearestCell(x, y, L, world.seed);
+      return isSea(world, c.x, c.y, heightAt(world, c.x, c.y, L)) || lakeAt(world, c.x, c.y) > 0;
+    });
 }
 
 function windArrows(ctx, ox, oy, s) {

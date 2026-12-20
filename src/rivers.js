@@ -17,6 +17,7 @@ import { RIVER_MIN } from './hydro.js';
 const SAMPLES = 64;                    // points per cell step
 const AMP = [0.16, 0.08, 0.04, 0.02];  // meander size per octave, share of the step length
 const GRID = 8;                        // spatial index buckets per map unit
+const FULL = [[0, SAMPLES]];
 
 // Water depth of a river in metres from its discharge (hydraulic geometry, d ~ 0.27 Q^0.39).
 export function riverDepth(q) {
@@ -109,7 +110,7 @@ export function attachRivers(world) {
     // The nearest river shapes the ground: its channel sits at the bed, and toward the valley's
     // edge the ground blends back to the terrain, hills cut down and hollows filled
     // (a floodplain), so a river never runs over a hill or above the ground beside it.
-    let best = 1, bed = 0;
+    let best = 1, bed = 0, near = null;
     for (const v of list) {
       const rv = rivers[(v / SAMPLES) | 0], i = v % SAMPLES;
       const p = rv.pts;
@@ -123,11 +124,18 @@ export function attachRivers(world) {
       const u = Math.hypot(x - x0 - dx * t, y - y0 - dy * t) / rv.valley;
       if (u >= best) continue;
       best = u;
+      near = rv;
       bed = rv.bedA + (rv.bedB - rv.bedA) * ((i + t) / SAMPLES);
     }
     if (best >= 1) return h;
     const s = best * best * (3 - 2 * best);
-    const out = bed + (h - bed) * s;
+    let out = bed + (h - bed) * s;
+    // Banks: a river above its mouth keeps land beside it, or a lowland river next to the sea
+    // would open the coast and run across water.
+    if (!near.mouth && best < 0.6) {
+      const v = best / 0.6;
+      out = Math.max(out, (bed + 2) * (1 - v * v * (3 - 2 * v)));
+    }
     return out;
   };
 }
@@ -149,24 +157,32 @@ export function drawRivers(ctx, ox, oy, s, rivers, colourOf, level, wet) {
     const key = `${Math.round(r.width * zoom * 2) / 2}|${colourOf(depth)}`;
     if (!paths.has(key)) paths.set(key, new Path2D());
     const path = paths.get(key);
-    // Ends in the sea or a lake stop at the shore of the level shown (cached per level).
-    let start = 0, end = SAMPLES;
-    if (r.wetA || r.wetB) {
+    // Drawn only over land: pieces over the sea or a lake shown at this level are left out
+    // (river ends at a shore, or a lowland river beside the sea). Checked only for steps that
+    // can be wet, and cached per level.
+    let runs = FULL;
+    if (r.wetA || r.wetB || Math.min(r.bedA, r.bedB) < 30) {
       r.cut ??= {};
-      let c = r.cut[level];
-      if (!c) {
-        let a = 0, b = SAMPLES;
-        if (r.wetA) while (a < SAMPLES - 1 && wet(p[a * 2], p[a * 2 + 1])) a++;
-        if (r.wetB) { b = a; while (b < SAMPLES && !wet(p[b * 2], p[b * 2 + 1])) b++; b = Math.max(a + 1, b); }
-        c = r.cut[level] = [a, b];
+      if (!r.cut[level]) {
+        const out = [];
+        let a = -1;
+        for (let k = 0; k <= SAMPLES; k++) {
+          const dry = !wet(p[k * 2], p[k * 2 + 1]);
+          if (dry && a < 0) a = k;
+          if (!dry && a >= 0) { out.push([a, k]); a = -1; }
+        }
+        if (a >= 0 && a < SAMPLES) out.push([a, SAMPLES]);
+        r.cut[level] = out;
       }
-      [start, end] = c;
+      runs = r.cut[level];
     }
     // Fewer points when the step is small on screen.
     const step = Math.max(1, Math.min(16, Math.floor(SAMPLES / Math.max(2, (r.len * s) / 4))));
-    path.moveTo(ox + p[start * 2] * s, oy + p[start * 2 + 1] * s);
-    for (let i = start + step; i < end; i += step) path.lineTo(ox + p[i * 2] * s, oy + p[i * 2 + 1] * s);
-    path.lineTo(ox + p[end * 2] * s, oy + p[end * 2 + 1] * s);
+    for (const [start, end] of runs) {
+      path.moveTo(ox + p[start * 2] * s, oy + p[start * 2 + 1] * s);
+      for (let i = start + step; i < end; i += step) path.lineTo(ox + p[i * 2] * s, oy + p[i * 2 + 1] * s);
+      path.lineTo(ox + p[end * 2] * s, oy + p[end * 2 + 1] * s);
+    }
   }
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
