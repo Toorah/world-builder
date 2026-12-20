@@ -13,7 +13,7 @@
 
 import { NY } from './plates.js';
 import { simFieldAt } from './elevation.js';
-import { latitude } from './climate.js';
+import { latitude, xScale } from './climate.js';
 
 const R = 1;          // bottom friction
 const BETA = 0.4;     // western intensification; boundary current width ~ R / BETA cells
@@ -31,11 +31,14 @@ export function simulateCurrents(world) {
   const idx = (i, j) => j * cols + ((i + cols) % cols);
 
   // Wind curl, north-up: dv/dx - du/dy. Map y runs south, so v = -wy and d/dy = -d/dj.
+  // East-west cell length relative to north-south (equirectangular map).
+  const cs = new Float32Array(n);
+  for (let id = 0; id < n; id++) cs[id] = xScale(latitude(py[id]));
   const F = new Float32Array(n), beta = new Float32Array(n);
   for (let j = 1; j < rows - 1; j++) {
     for (let i = 0; i < cols; i++) {
       const id = j * cols + i;
-      F[id] = -(wy[idx(i + 1, j)] - wy[idx(i - 1, j)]) / 2 + (wx[idx(i, j + 1)] - wx[idx(i, j - 1)]) / 2;
+      F[id] = -(wy[idx(i + 1, j)] - wy[idx(i - 1, j)]) / 2 / cs[id] + (wx[idx(i, j + 1)] - wx[idx(i, j - 1)]) / 2;
       beta[id] = spin * BETA * Math.cos(latitude(py[id]) * Math.PI / 180);
     }
   }
@@ -50,7 +53,8 @@ export function simulateCurrents(world) {
         if (!sea[id]) continue;
         const e = psi[idx(i + 1, j)], wv = psi[idx(i - 1, j)];
         const nv = psi[id - cols], sv = psi[id + cols];
-        const g = (R * (e + wv + nv + sv) + beta[id] * (e - wv) / 2 - F[id]) / (4 * R);
+        const k2 = 1 / (cs[id] * cs[id]);
+        const g = (R * ((e + wv) * k2 + nv + sv) + beta[id] * (e - wv) / (2 * cs[id]) - F[id]) / (R * (2 * k2 + 2));
         psi[id] += w * (g - psi[id]);
       }
     }
@@ -65,7 +69,7 @@ export function simulateCurrents(world) {
       const id = j * cols + i;
       if (!sea[id]) continue;
       cx[id] = (psi[id + cols] - psi[id - cols]) / 2;
-      cy[id] = -(psi[idx(i + 1, j)] - psi[idx(i - 1, j)]) / 2;
+      cy[id] = -(psi[idx(i + 1, j)] - psi[idx(i - 1, j)]) / 2 / cs[id];
       max = Math.max(max, Math.hypot(cx[id], cy[id]));
     }
   }
@@ -78,9 +82,9 @@ export function simulateCurrents(world) {
     if (!sea[id]) continue;
     const lat = latitude(py[id]);
     const poleward = (lat >= 0 ? -cy[id] : cy[id]);
-    // d/dlat of the sea-level curve -24 + 51 cos^1.3, per degree, times the range slider.
+    // d/dlat of the sea-level curve -24 + 51 cos, per degree, times the range slider.
     const r = Math.abs(lat) * Math.PI / 180;
-    const grad = 51 * 1.3 * Math.pow(Math.cos(r), 0.3) * Math.sin(r) * Math.PI / 180 * sim.tempSpread;
+    const grad = 51 * Math.sin(r) * Math.PI / 180 * sim.tempSpread;
     anom[id] = HEAT * poleward * grad;
     wsum[id] = 1;
   }

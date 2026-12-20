@@ -221,6 +221,7 @@ export class MapView {
         const bmp = T.layer.get(z, wx, ty);
         if (bmp) {
           ctx.drawImage(bmp, sx, sy, spx + 0.5, spx + 0.5);
+          if (!T.layer.fresh(z, wx, ty)) wanted.push([z, wx, ty, (tx - cx) ** 2 + (ty - cy) ** 2]);
           continue;
         }
         wanted.push([z, wx, ty, (tx - cx) ** 2 + (ty - cy) ** 2]);

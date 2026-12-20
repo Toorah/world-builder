@@ -10,6 +10,13 @@ self.onmessage = (e) => {
     gen = m.gen;
     return;
   }
+  if (m.type === 'time') {
+    world.sim.season = m.time.season;
+    world.sim.wind.time = m.time.wind;
+    world.sim.rain.time = m.time.rain;
+    gen = m.gen;
+    return;
+  }
   if (m.gen !== gen) {
     self.postMessage({ gen: m.gen, key: m.key, px: null }); // stale: free the slot
     return;

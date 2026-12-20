@@ -21,14 +21,21 @@ const EARTH_TILT = 23.5;
 
 const LAPSE = 6.5 / 1000; // degrees C per metre
 
+// East-west length of a map unit relative to a north-south one at latitude lat: the map is
+// read as equirectangular, so it shrinks toward the poles. Floored so the last rows stay sane.
+export function xScale(lat, floor = 0.15) {
+  return Math.max(floor, Math.cos((lat * Math.PI) / 180));
+}
+
 // Latitude in degrees for a map y (naive rectangle: y = 0 north pole, NY south pole).
 export function latitude(y) {
   return (0.5 - y / NY) * 180;
 }
 
-// Sea-level annual mean by latitude: about 27 C at the equator, -24 C at the poles.
+// Sea-level annual mean by latitude: about 27 C at the equator, 20 C at 30 degrees, -24 C at
+// the poles (close to Earth's zonal means).
 function seaLevelMean(lat) {
-  return -24 + 51 * Math.pow(Math.cos((lat * Math.PI) / 180), 1.3);
+  return -24 + 51 * Math.cos((lat * Math.PI) / 180);
 }
 
 export function simulateTemperature(world, params = {}) {
@@ -51,7 +58,8 @@ export function simulateTemperature(world, params = {}) {
         if (jj < 0 || jj >= rows) continue;
         for (let di = -1; di <= 1; di++) {
           const m = jj * cols + ((i + di + cols) % cols);
-          const nd = seaDist[id] + (di && dj ? 1.414 : 1) * step;
+          const cs = xScale(latitude(py[id]));
+          const nd = seaDist[id] + Math.hypot(di * cs, dj) * step;
           if (nd < seaDist[m]) { seaDist[m] = nd; next.push(m); }
         }
       }
@@ -175,7 +183,7 @@ export function simulateWind(world) {
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
       const id = j * cols + i;
-      const dx = (H(i + 1, j) - H(i - 1, j)) / 2, dy = (H(i, j + 1) - H(i, j - 1)) / 2;
+      const dx = (H(i + 1, j) - H(i - 1, j)) / 2 / xScale(latitude(py[id])), dy = (H(i, j + 1) - H(i, j - 1)) / 2;
       const len = Math.hypot(dx, dy);
       if (len < 1) continue;
       gx[id] = dx / len; gy[id] = dy / len;
@@ -200,7 +208,7 @@ export function simulateWind(world) {
       for (let i = 0; i < cols; i++) A[j * cols + i] -= m;
     }
     blur(A, cols, rows, 4, 2);
-    const shift = s * sim.axialTilt * 0.3; // degrees the belts follow the sun
+    const shift = s * sim.axialTilt * 0.4; // degrees the belts follow the sun
     for (let j = 0; j < rows; j++) {
       for (let i = 0; i < cols; i++) {
         const id = j * cols + i;
@@ -213,7 +221,7 @@ export function simulateWind(world) {
         const v = -hemi * Math.sin(6 * t) * 2.5;
         let x = u, y = -v;
         // Thermal flow: toward warm, turned by Coriolis (none at the equator).
-        const ax = (A[j * cols + (i + 1) % cols] - A[j * cols + (i + cols - 1) % cols]) / 2;
+        const ax = (A[j * cols + (i + 1) % cols] - A[j * cols + (i + cols - 1) % cols]) / 2 / xScale(lat);
         const ay = (A[Math.min(rows - 1, j + 1) * cols + i] - A[Math.max(0, j - 1) * cols + i]) / 2;
         // Right turn in map coordinates (y down) is a positive rotation.
         const th = spin * (lat >= 0 ? 1 : -1) * 0.9 * Math.min(1, Math.abs(lat) / 20);

@@ -9,6 +9,7 @@ export class TileLayer {
   constructor(onTile) {
     this.onTile = onTile;
     this.cache = new Map(); // key -> ImageBitmap, in least-recently-used order
+    this.gens = new Map();  // key -> generation the cached tile was drawn for
     this.pending = new Set();
     this.queue = [];
     this.gen = 0;
@@ -24,17 +25,38 @@ export class TileLayer {
     }
   }
 
+  // A new time of year: only the time fields change. Tiles already drawn stay on screen
+  // until their replacement arrives (no blank frames while animating).
+  setTime(world) {
+    this.gen++;
+    this.world = world;
+    this.pending.clear();
+    this.queue = [];
+    const sim = world.sim;
+    const time = { season: sim.season, wind: sim.wind.time, rain: sim.rain.time };
+    for (const w of this.workers) w.postMessage({ type: 'time', time, gen: this.gen });
+  }
+
+  // Whether a cached tile was drawn for the current state (false: stale, shown until redrawn).
+  fresh(z, tx, ty) {
+    return this.gens.get(this.key(z, tx, ty)) === this.gen;
+  }
+
   setWorld(world) {
     this.gen++;
     this.world = world;
     for (const b of this.cache.values()) b.close?.();
     this.cache.clear();
+    this.gens.clear();
     this.pending.clear();
     this.queue = [];
     for (const w of this.workers) w.postMessage({ type: 'world', world, gen: this.gen });
   }
 
   key(z, tx, ty) { return `${z}/${tx}/${ty}`; }
+
+  // Nothing queued or rendering.
+  idle() { return !this.queue.length && !this.pending.size; }
 
   // Cached tile or undefined; marks it recently used.
   get(z, tx, ty) {
@@ -51,7 +73,7 @@ export class TileLayer {
   want(list) {
     this.queue = list.filter(([z, tx, ty]) => {
       const k = this.key(z, tx, ty);
-      return !this.cache.has(k) && !this.pending.has(k);
+      return !this.fresh(z, tx, ty) && !this.pending.has(k);
     });
     this.pump();
   }
@@ -73,11 +95,15 @@ export class TileLayer {
     if (m.px && m.gen === this.gen) {
       const bmp = await createImageBitmap(new ImageData(m.px, TILE, TILE));
       if (m.gen === this.gen) {
+        this.cache.get(m.key)?.close?.();
+        this.cache.delete(m.key);
         this.cache.set(m.key, bmp);
+        this.gens.set(m.key, m.gen);
         while (this.cache.size > MAX_CACHED) {
           const oldest = this.cache.keys().next().value;
           this.cache.get(oldest).close?.();
           this.cache.delete(oldest);
+          this.gens.delete(oldest);
         }
         this.onTile();
       }

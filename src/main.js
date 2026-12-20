@@ -139,6 +139,16 @@ function buildControls() {
       regenerate();
     });
     input.dataset.param = id;
+    if (id === 'yearTime') {
+      row.classList.add('time');
+      const play = document.createElement('button');
+      play.id = 'play';
+      play.type = 'button';
+      play.textContent = '▶';
+      play.title = 'Animate the time of year';
+      play.addEventListener('click', (e) => { e.preventDefault(); togglePlay(); });
+      row.insertBefore(play, input);
+    }
     box.appendChild(row);
   }
 
@@ -215,10 +225,40 @@ function changeTimeOfYear() {
   if (!world) return;
   setTimeOfYear(world, params.yearTime);
   if (world.view.endsWith('Now')) {
-    tileLayer.setWorld(world);
-    paintWorld(true);
+    tileLayer.setTime(world);
+    view.draw();
   }
   showInfo();
+}
+
+// Animation: a week per step, the next step once the screen has caught up (so a slow device
+// plays slower instead of falling behind), and no faster than STEP_MS.
+const STEP_MS = 120;
+let playing = false;
+function togglePlay() {
+  playing = !playing;
+  $('play').textContent = playing ? '❚❚' : '▶';
+  if (!playing || !world) return;
+  // Starting on a view that does not change with the season: show its "now" version.
+  const now = { temp: 'tempNow', tempWarm: 'tempNow', tempCold: 'tempNow', wind: 'windNow', rain: 'rainNow' }[world.view];
+  if (now) {
+    $('worldView').value = now;
+    $('worldView').dispatchEvent(new Event('change'));
+  }
+  let last = 0;
+  const tick = () => {
+    if (!playing || !world || params.kind !== 'world') { playing = false; $('play').textContent = '▶'; return; }
+    if (tileLayer.idle() && performance.now() - last >= STEP_MS) {
+      last = performance.now();
+      params.yearTime = Number(((params.yearTime + 1 / 52) % 1).toFixed(4));
+      const input = document.querySelector('[data-param="yearTime"]');
+      input.value = params.yearTime;
+      input.dispatchEvent(new Event('input'));
+      changeTimeOfYear();
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 }
 
 function regenerate() {

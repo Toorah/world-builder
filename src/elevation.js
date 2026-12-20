@@ -160,11 +160,19 @@ export function simulateElevation(world, params = {}) {
     const masses = Math.max(1, p.landmasses | 0);
     const heap = new MinHeap();
     const weight = [];
+    // The map is read as equirectangular: a cell near a pole covers less of the planet
+    // (by the cosine of its latitude). Seeds are picked by area, so few start near a pole, and
+    // the share is a share of the planet's area, not of the map's cells.
+    const area = (id) => Math.max(0.02, Math.cos(((0.5 - py[id] / NY) * Math.PI)));
     for (let m = 0; m < masses; m++) {
       weight.push(0.6 + rand() * 0.9);
-      heap.push(0, Math.floor(rand() * n) * 64 + m);
+      let id;
+      do id = Math.floor(rand() * n); while (rand() > area(id));
+      heap.push(0, id * 64 + m);
     }
-    const target = Math.round(n * p.continental);
+    let total = 0;
+    for (let id = 0; id < n; id++) total += area(id);
+    const target = total * p.continental;
     const done = new Uint8Array(n);
     let count = 0;
     while (heap.size && count < target) {
@@ -173,7 +181,7 @@ export function simulateElevation(world, params = {}) {
       if (done[id]) continue;
       done[id] = 1;
       crust[id] = 1;
-      count++;
+      count += area(id);
       neighbours(id, (q) => {
         if (done[q]) return;
         const r = hash01(Math.min(id, q), Math.max(id, q), world.seed);

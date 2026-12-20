@@ -12,7 +12,7 @@
 //   Rain shadow follows on its own: the windward slope takes the water, the lee gets dry air.
 // The result is scaled so the planet's mean is 1000 mm a year (Earth: about 990).
 
-import { latitude, cellTemp } from './climate.js';
+import { latitude, cellTemp, xScale } from './climate.js';
 import { simFieldAt } from './elevation.js';
 
 const STEPS = 400, AVERAGE_FROM = 260;
@@ -39,17 +39,32 @@ export function simulateRain(world) {
 
   const season = (s) => {
     const [wx, wy] = sim.wind[s > 0 ? 'windN' : 'windS'];
+    // A cell is shorter east-west toward the poles, so wind crosses more of them per step
+    // (floored at 0.3, about 72 degrees, so the polar rows do not set the step for everyone).
+    const cs = new Float32Array(n);
+    for (let id = 0; id < n; id++) cs[id] = xScale(latitude(sim.py[id]), 0.3);
     let umax = 0;
-    for (let id = 0; id < n; id++) umax = Math.max(umax, Math.abs(wx[id]) + Math.abs(wy[id]));
+    for (let id = 0; id < n; id++) umax = Math.max(umax, Math.abs(wx[id]) / cs[id] + Math.abs(wy[id]));
     const c = 0.6 / umax; // cells per step per m/s; with the mixing, outflow stays under one
     const ux = new Float32Array(n), uy = new Float32Array(n);
     const qsat = new Float32Array(n), evap = new Float32Array(n), rate = new Float32Array(n);
-    for (let id = 0; id < n; id++) { ux[id] = wx[id] * c; uy[id] = wy[id] * c; }
+    for (let id = 0; id < n; id++) { ux[id] = (wx[id] * c) / cs[id]; uy[id] = wy[id] * c; }
     // Temperatures smoothed a little: cell points are jittered in latitude, and saturation
     // is steep enough that the jitter alone would speckle the rain.
     const temp = new Float32Array(n);
     for (let id = 0; id < n; id++) temp[id] = cellTemp(sim, id, s);
     smooth(temp, cols, rows, 1);
+    // Divergence in cells per step per cell (negative = converging = rising air), smoothed to
+    // the scale of weather systems: round mountains the deflected wind diverges cell by cell,
+    // and that noise must not turn into rain and desert side by side.
+    const dv = new Float32Array(n);
+    for (let j = 1; j < rows - 1; j++) {
+      for (let i = 0; i < cols; i++) {
+        const id = j * cols + i;
+        dv[id] = (ux[idx(i + 1, j)] - ux[idx(i - 1, j)]) / 2 + (uy[id + cols] - uy[id - cols]) / 2;
+      }
+    }
+    smooth(dv, cols, rows, 3);
     for (let j = 0; j < rows; j++) {
       for (let i = 0; i < cols; i++) {
         const id = j * cols + i;
@@ -57,11 +72,9 @@ export function simulateRain(world) {
         qsat[id] = Math.exp(0.065 * Math.min(35, T));
         const speed = Math.hypot(wx[id], wy[id]);
         evap[id] = height[id] < 0 ? 0.04 * (0.5 + speed / 8) * Math.min(1, Math.max(0.15, (T + 6) / 6)) : 0.004; // ice cuts evaporation
-        // Divergence in cells per step per cell: negative = converging = rising air.
-        const div = (ux[idx(i + 1, j)] - ux[idx(i - 1, j)]) / 2
-          + (j > 0 && j < rows - 1 ? (uy[id + cols] - uy[id - cols]) / 2 : 0);
-        const up = (wx[id] * dhx[id] + wy[id] * dhy[id]) / (8 * 600); // 1 = 8 m/s up 600 m a cell
-        let r = 0.014 * Math.min(3, Math.max(0.2, 1 - 15 * div));
+        const div = dv[id];
+        const up = (wx[id] * dhx[id] / cs[id] + wy[id] * dhy[id]) / (8 * 600); // 1 = 8 m/s up 600 m a cell
+        let r = 0.014 * Math.min(3, Math.max(0.1, 1 - 450 * div));
         r *= up > 0 ? 1 + 5 * Math.min(2, up) : 1 / (1 - 4 * up);
         rate[id] = Math.min(0.9, r);
       }
@@ -103,9 +116,14 @@ export function simulateRain(world) {
 
   const north = season(1), south = season(-1);
   const year = new Float32Array(n);
-  let sum = 0;
-  for (let id = 0; id < n; id++) { year[id] = (north[id] + south[id]) / 2; sum += year[id]; }
-  const k = sum > 0 ? MEAN_MM / (sum / n) : 0;
+  // Mean by area (cells near the poles cover less of the planet).
+  let sum = 0, area = 0;
+  for (let id = 0; id < n; id++) {
+    year[id] = (north[id] + south[id]) / 2;
+    const a = Math.cos(latitude(sim.py[id]) * Math.PI / 180);
+    sum += year[id] * a; area += a;
+  }
+  const k = sum > 0 ? MEAN_MM / (sum / area) : 0;
   for (let id = 0; id < n; id++) { north[id] *= k; south[id] *= k; year[id] *= k; }
   sim.rain = { year, north, south, time: year };
   return sim;

@@ -115,7 +115,16 @@ the equator, so ice cap and tundra cover far more of the map than of a real plan
 The **Time of year** slider (0 = 1 January) blends the two half-year states by a seasonal
 factor that peaks in mid July / mid January (temperatures lag the solstice by about a month).
 It reruns nothing: the "at time of year" views (temperature, wind, rainfall) just redraw.
-Currents stay yearly.
+Currents stay yearly. **▶** animates it a week per step, waiting for the visible tiles before the
+next step (slow devices play slower rather than fall behind); tiles of the previous step stay on
+screen until replaced (`TileLayer.setTime`, stale-but-shown tiles).
+
+### Area
+
+The map is read as equirectangular for the maths, not the drawing: a cell covers cos(latitude)
+of an equatorial cell's area and is that much shorter east-west. Landmass seeds are picked and
+the continental share counted by area; distance to sea, slopes, wind transport, wind curl and the
+current solver use the shorter east-west distances; the rain mean is area-weighted.
 
 ## Terrain pipeline (`src/terrain.js`)
 
